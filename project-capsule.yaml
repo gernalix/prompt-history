@@ -14,11 +14,14 @@ repository:
   branch_policy: Use isolated task worktrees and the installed single writer; protect
     the current primary branch and preserve all valid work.
 architecture:
-  summary: store.py owns normalized entities and SQLite/FTS persistence; adapters.py
-    and chatgpt_adapters.py own input normalization with a tested public compatibility
-    boundary. incremental.py tracks source fingerprints/checkpoints; maintenance.py
-    owns guarded derived-store maintenance. cli.py composes these modules. Browser
-    extension/research capture remains explicit and separately bounded.
+  summary: >-
+    store.py owns normalized entities and SQLite/FTS persistence; adapters.py and
+    chatgpt_adapters.py own input normalization with a tested public compatibility boundary.
+    incremental.py tracks source fingerprints/checkpoints; maintenance.py owns guarded
+    derived-store maintenance. cli.py composes these modules. Browser extension/research
+    capture remains explicit and separately bounded. activity.py reads derived evidence and
+    local thread sources in read-only mode. activity_server.py exposes the private ChatGPT and
+    Codex activity dashboard through its source-defined service.
   entrypoints:
   - prompt_history/cli.py
   important_paths:
@@ -29,6 +32,9 @@ architecture:
   - research
   - tests
   - README.md
+  - prompt_history/activity.py
+  - prompt_history/activity_server.py
+  - systemd/prompt-history-dashboard.service
 dependencies:
 - name: Python standard library and system SQLite
   purpose: Offline policy, data and fixture verification.
@@ -50,6 +56,7 @@ runtime:
   services:
   - prompt-history-sync.service
   - prompt-history-transcripts.service
+  - prompt-history-dashboard.service (private activity dashboard source definition)
   timers:
   - prompt-history-sync.timer
   - prompt-history-transcripts.timer
@@ -222,7 +229,7 @@ references:
   c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
     writes or dispatcher use.
 freshness:
-  reviewed_commit: 6ca0fdbf3311c4a4c8b31e905b4e616cc57cf8c8
+  reviewed_commit: df03ddc278fb712d571570f9a79c92fe943d3cce
   watch_paths:
   - prompt_history
   - schema
