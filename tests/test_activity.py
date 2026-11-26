@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from datetime import date
 from pathlib import Path
@@ -5,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from prompt_history.activity import aggregate, summarize, classify
+from prompt_history.activity import ACTIVITY_QUERY, aggregate, summarize, classify
 from prompt_history.chatgpt_adapters import activity_text_length, ingest_chatgpt_exporter_archive
 from prompt_history.store import connect, init_db, ingest_record
 
@@ -90,6 +91,26 @@ class ActivityTests(unittest.TestCase):
                 self.assertEqual(ingest_chatgpt_exporter_archive(conn, archive), 0)
             finally:
                 conn.close()
+
+    def test_v2_upgrade_indexes_existing_rows_and_tracks_edits(self):
+        with tempfile.TemporaryDirectory() as temp, closing(connect(Path(temp)/'history.sqlite')) as db:
+            init_db(db)
+            with db:
+                db.execute('DROP INDEX idx_prompts_activity')
+                db.execute('DROP INDEX idx_source_records_ingested_at')
+                db.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+                ingest_record(db, dict(kind='prompt', source='chatgpt', source_key='m',
+                    conversation_id='c', role='user', prompt_text='hidden', metadata={'activity_chars': 4}))
+            before = tuple(db.execute(ACTIVITY_QUERY, ('chatgpt',)).fetchone())
+            init_db(db)
+            after = tuple(db.execute(ACTIVITY_QUERY, ('chatgpt',)).fetchone())
+            self.assertEqual(before, after)
+            self.assertEqual(after[-2:], (4, None))
+            plan = [r[3] for r in db.execute('EXPLAIN QUERY PLAN ' + ACTIVITY_QUERY, ('chatgpt',))]
+            self.assertTrue(any('idx_prompts_activity' in step for step in plan), plan)
+            with db:
+                db.execute("UPDATE prompts SET metadata_json='invalid' WHERE source='chatgpt'")
+            self.assertIsNone(db.execute(ACTIVITY_QUERY, ('chatgpt',)).fetchone()[-2])
 
     def test_origin_requires_evidence(self):
         self.assertEqual(classify(('vscode',None)),'unknown')

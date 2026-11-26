@@ -12,6 +12,15 @@ ZONE = ZoneInfo('Europe/Copenhagen')
 PLATFORMS = ('chatgpt', 'desktop', 'cli', 'unknown')
 
 
+# Match the derived index expressions. This also works on a pre-migration database.
+ACTIVITY_QUERY = """SELECT conversation_id,role,created_at,prompt_hash,
+    CASE WHEN source != 'chatgpt' THEN length(prompt_text)
+         WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.activity_chars') END,
+    CASE WHEN source='chatgpt' AND json_valid(metadata_json) THEN json_extract(metadata_json,'$.recipient') END
+    FROM prompts WHERE source=? AND role IN ('user','assistant')
+      AND source IN ('codex-native-history','codex-session-bandit','chatgpt')"""
+
+
 def readonly(path):
     return sqlite3.connect(Path(path).expanduser().resolve().as_uri() + '?mode=ro', uri=True)
 
@@ -57,15 +66,10 @@ def aggregate(db, thread_db, *, today=None):
     with closing(readonly(db)) as conn:
         conn.execute('BEGIN')
         refreshed = conn.execute('SELECT max(ingested_at) FROM source_records').fetchone()[0]
-        query = '''SELECT source,conversation_id,message_id,role,created_at,prompt_hash,
-            length(prompt_text),{visibility}, {recipient}
-            FROM prompts WHERE source=? AND role IN ('user','assistant')
-            ORDER BY rowid'''
         for source in ('codex-native-history', 'codex-session-bandit', 'chatgpt'):
-            fields = query.format(
-                visibility="json_extract(metadata_json,'$.activity_chars')" if source == 'chatgpt' else 'NULL',
-                recipient="json_extract(metadata_json,'$.recipient')" if source == 'chatgpt' else 'NULL')
-            for _, conversation, message, role, created, digest, size, visible, recipient in conn.execute(fields, (source,)):
+            # Only Bandit occurrence order determines which mirrored copy is excluded.
+            query = ACTIVITY_QUERY + (' ORDER BY rowid' if source == 'codex-session-bandit' else '')
+            for conversation, role, created, digest, size, recipient in conn.execute(query, (source,)):
                 if not conversation:
                     quality['missing_conversation'] += 1
                     continue
@@ -74,10 +78,9 @@ def aggregate(db, thread_db, *, today=None):
                     quality['automation_excluded'] += 1
                     continue
                 if source == 'chatgpt':
-                    if visible is None:
+                    if size is None:
                         quality['visibility_pending'] += 1
                         continue
-                    size = visible
                     if recipient not in (None, 'all'):
                         continue
                 elif source == 'codex-native-history':

@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
-INSERT INTO meta(key, value) VALUES('schema_version', '2')
+INSERT INTO meta(key, value) VALUES('schema_version', '3')
 ON CONFLICT(key) DO UPDATE SET value=excluded.value;
 
 CREATE TABLE IF NOT EXISTS source_records (
@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS source_records (
   ingested_at TEXT NOT NULL,
   PRIMARY KEY (source, source_key, payload_hash)
 );
+
+CREATE INDEX IF NOT EXISTS idx_source_records_ingested_at ON source_records(ingested_at);
 
 CREATE TABLE IF NOT EXISTS prompts (
   prompt_uid TEXT PRIMARY KEY,
@@ -46,6 +48,15 @@ CREATE INDEX IF NOT EXISTS idx_prompts_source_key ON prompts(source, source_key)
 CREATE INDEX IF NOT EXISTS idx_prompts_project_repo ON prompts(project_id, repo);
 CREATE INDEX IF NOT EXISTS idx_prompts_task_type ON prompts(task_type);
 CREATE INDEX IF NOT EXISTS idx_prompts_created_at ON prompts(created_at);
+
+-- Keep the dashboard's aggregate queries independent of prompt payload size.
+CREATE INDEX IF NOT EXISTS idx_prompts_activity ON prompts(
+  source, conversation_id, role, created_at, prompt_hash,
+  CASE WHEN source != 'chatgpt' THEN length(prompt_text)
+       WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.activity_chars') END,
+  CASE WHEN source='chatgpt' AND json_valid(metadata_json) THEN json_extract(metadata_json,'$.recipient') END
+) WHERE role IN ('user','assistant')
+  AND source IN ('codex-native-history','codex-session-bandit','chatgpt');
 
 CREATE TABLE IF NOT EXISTS executions (
   execution_uid TEXT PRIMARY KEY,

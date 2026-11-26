@@ -48,9 +48,9 @@ def connect(path: str | Path, *, maintenance: bool = False) -> sqlite3.Connectio
 def init_db(conn: sqlite3.Connection) -> None:
     has_meta = conn.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone()
     version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() if has_meta else None
-    if version is not None and version[0] not in {'1', '2'}:
+    if version is not None and version[0] not in {'1', '2', '3'}:
         raise RuntimeError('unsupported derived database schema version')
-    if version is None or version[0] != '2':
+    if version is None or version[0] != '3':
         try:
             conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_PATH.read_text(encoding="utf-8") + "\nCOMMIT;")
         except BaseException:
