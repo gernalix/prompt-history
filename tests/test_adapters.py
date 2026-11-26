@@ -329,7 +329,7 @@ class AdapterTests(unittest.TestCase):
         (self.root / "index" / "prompts.jsonl").write_text(
             json.dumps({
                 "chat_id": 7,
-                "cycle_key": cycle,
+                "cycle_id": cycle,
                 "path": str(rel),
                 "prompt_id": "123456",
                 "status": "PASS",

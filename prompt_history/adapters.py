@@ -372,7 +372,7 @@ def ingest_codex_usage(conn: sqlite3.Connection, repo_path: str | Path) -> int:
             rel_path = index_record["path"]
             merged = {**index_record, **metrics}
             prompt_id = merged.get("prompt_id")
-            cycle_key = str(merged.get("cycle_key") or Path(str(rel_path)).name)
+            cycle_key = str(merged.get("cycle_id") or merged.get("cycle_key") or Path(str(rel_path)).name)
             source_key = str(prompt_id) if prompt_id else cycle_key
             prompt_record = {
                 "kind": "prompt",
