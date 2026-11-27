@@ -144,6 +144,35 @@ class AdapterTests(unittest.TestCase):
             self.conn.execute("SELECT 1 FROM prompts WHERE prompt_id='222222'").fetchone()
         )
 
+    def test_chatgpt_exporter_imports_only_missing_evidence_from_markdown(self) -> None:
+        archive = self.root / "ChatGPTExport-markdown"
+        conv_dir = archive / "conversations" / "conv-web"
+        conv_dir.mkdir(parents=True)
+        path = conv_dir / "conversation.md"
+        path.write_text(
+            "# Web &amp; Markdown\nSecond title line\n\n- Provider: ChatGPT Web\n"
+            "- Conversation ID: `conv-web`\n- Workspace: `test`\n\n## Selected branch\n\n"
+            "### user {#message-m1}\n\n<!-- node:m1 -->\n\nRendered prompt\n\n"
+            "### assistant {#message-m2}\n\n<!-- node:m2 -->\n\nAnswer &lt;ok&gt;\n\n"
+            "````md\n### user {#message-fake}\n\n<!-- node:fake -->\n````\n\n"
+            "## Alternative branches\n\n### assistant {#message-m3}\n\n<!-- node:m3 -->\n\nOther\n",
+            encoding="utf-8",
+        )
+        self.conn.execute(
+            "INSERT INTO prompts(prompt_uid,source,source_key,prompt_text,text_quality,inserted_at,updated_at) "
+            "VALUES('chatgpt:conv-web:m1','chatgpt','conv-web:m1','Original prompt',100,'now','now')"
+        )
+        self.assertEqual(ingest_chatgpt_exporter_archive(self.conn, archive), 2)
+        self.assertEqual(ingest_chatgpt_exporter_archive(self.conn, archive), 0)
+        rows = self.conn.execute(
+            "SELECT prompt_text,created_at FROM prompts WHERE prompt_uid GLOB 'chatgpt:conv-web:*' ORDER BY prompt_uid"
+        ).fetchall()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0][0], "Original prompt")
+        self.assertTrue(rows[1][0].startswith("Answer <ok>"))
+        self.assertNotIn("Alternative branches", rows[1][0])
+        self.assertEqual(tuple(rows[2]), ("Other", None))
+
     def test_chatgpt_exporter_archive_ingests_normalized_graph(self) -> None:
         archive = self.root / "ChatGPTExport-test"
         conv_dir = archive / "conversations" / "conv-web"

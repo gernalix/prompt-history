@@ -166,6 +166,74 @@ CHATGPT_EXPORTER_INGEST_VERSION = 3
 
 CHATGPT_EXPORTER_ARCHIVE_MARKER_VERSION = 1
 
+_MARKDOWN_MESSAGE = re.compile(r"### ([a-z]+)(?: · .+)? \{#message-([a-z0-9_-]+)\}")
+_MARKDOWN_NODE = re.compile(r"<!-- node:(.+) -->")
+_MARKDOWN_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+_MARKDOWN_TEXT_QUALITY = 70
+
+
+def _markdown_text(text: str) -> str:
+    # The exporter escapes these three characters, in this order.
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _ingest_markdown_messages(conn: sqlite3.Connection, path: Path, payload: bytes) -> int:
+    lines = payload.decode("utf-8").splitlines()
+    conversation_id = path.parent.name
+    conversation_header = f"- Conversation ID: `{conversation_id}`"
+    provider = next((index for index in range(2, len(lines) - 4)
+                     if lines[index:index + 2] == ["- Provider: ChatGPT Web", conversation_header]
+                     and lines[index + 4] == "## Selected branch"), None)
+    if provider is None or not lines[0].startswith("# "):
+        raise ValueError("unrecognized ChatGPTExporter Markdown header")
+    title = _markdown_text("\n".join(lines[:provider])[2:].rstrip())
+    messages = []
+    fence = ""
+    for index in range(provider + 5, len(lines)):
+        line = lines[index]
+        match = _MARKDOWN_FENCE.fullmatch(line)
+        if match is not None:
+            marker, suffix = match.groups()
+            if not fence:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not suffix.strip():
+                fence = ""
+            continue
+        if fence or not line.startswith("### "):
+            continue
+        heading = _MARKDOWN_MESSAGE.fullmatch(line)
+        node = _MARKDOWN_NODE.fullmatch(lines[index + 2]) if index + 2 < len(lines) else None
+        if heading is not None and node is not None and not lines[index + 1]:
+            role, message_id = heading.groups()
+            node_id = _markdown_text(node[1])
+            if node_id.lower() == message_id:
+                message_id = node_id
+            messages.append((index, role, message_id))
+
+    keys = [key for _, _, key in messages]
+    if len(set(keys)) != len(keys):
+        raise ValueError("ambiguous message anchors in ChatGPTExporter Markdown")
+    count = 0
+    for position, (index, role, message_id) in enumerate(messages):
+        if role not in {"user", "assistant"}:
+            continue
+        source_key = f"{conversation_id}:{message_id}"
+        uid = f"chatgpt:{source_key}"
+        existing = conn.execute("SELECT text_quality FROM prompts WHERE prompt_uid=?", (uid,)).fetchone()
+        if existing is not None and existing[0] > _MARKDOWN_TEXT_QUALITY:
+            continue
+        end = messages[position + 1][0] if position + 1 < len(messages) else len(lines)
+        body = "\n".join(lines[index + 3:end]).strip()
+        body = body.removesuffix("\n\n## Alternative branches").rstrip()
+        count += int(ingest_record(conn, {
+            "kind": "prompt", "source": "chatgpt", "source_key": source_key,
+            "conversation_id": conversation_id, "message_id": message_id, "role": role,
+            "title": title, "prompt_text": _markdown_text(body), "text_quality": _MARKDOWN_TEXT_QUALITY,
+            "metadata": {"provider": "chatgpt-web", "upstream": "siraht/ChatGPTExporter",
+                         "archive_format": "markdown"},
+        }))
+    return count
+
 def _chatgpt_exporter_file_seen(
     conn: sqlite3.Connection,
     *,
@@ -218,7 +286,7 @@ def _record_chatgpt_exporter_archive(
 
 @_transactional
 def ingest_chatgpt_exporter_archive(conn: sqlite3.Connection, archive_path: str | Path) -> int:
-    """Ingest ChatGPTExporter normalized conversation.json files read-only.
+    """Ingest ChatGPTExporter normalized JSON or rendered Markdown read-only.
 
     ChatGPTExporter is an MIT upstream that already owns live Web capture. This
     adapter deliberately consumes its stable normalized archive instead of
@@ -238,17 +306,23 @@ def ingest_chatgpt_exporter_archive(conn: sqlite3.Connection, archive_path: str 
     if not archive_roots:
         raise FileNotFoundError(root / "conversations")
 
-    paths = sorted(
+    json_paths = sorted(
         path for archive_root in archive_roots
         for path in (archive_root / "conversations").glob("*/conversation.json")
     )
-    if not paths:
-        raise ValueError(f"no ChatGPTExporter conversation.json files under {root}")
+    markdown_paths = sorted(
+        path for archive_root in archive_roots
+        for path in (archive_root / "conversations").glob("*/conversation.md")
+    )
+    if not json_paths and not markdown_paths:
+        raise ValueError(f"no ChatGPTExporter conversations under {root}")
 
     count = 0
-    for path in paths:
+    for path in (*json_paths, *markdown_paths):
         marker_key = f"v{CHATGPT_EXPORTER_INGEST_VERSION}:{path.relative_to(root).as_posix()}"
-        checkpoint_key = f"v4:exporter:{path}"
+        markdown = path.suffix == ".md"
+        version = "v1:exporter-md" if markdown else "v4:exporter"
+        checkpoint_key = f"{version}:{path}"
         with open_member(root, path) as handle:
             before = file_stamp(handle)
             if get(conn, checkpoint_key) == before:
@@ -263,6 +337,14 @@ def ingest_chatgpt_exporter_archive(conn: sqlite3.Connection, archive_path: str 
             if member_stamp(root, path) != before:
                 raise RuntimeError(f"input changed during ingestion: {path}")
             put(conn, checkpoint_key, before)
+            continue
+        if markdown:
+            with atomic(conn):
+                count += _ingest_markdown_messages(conn, path, payload)
+                if member_stamp(root, path) != before:
+                    raise RuntimeError(f"input changed during ingestion: {path}")
+                put(conn, checkpoint_key, before)
+                _record_chatgpt_exporter_file(conn, source_key=marker_key, digest=marker_digest)
             continue
         conversation = json.loads(payload)
         if not isinstance(conversation, dict):

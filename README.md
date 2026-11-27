@@ -141,6 +141,9 @@ transcript normalization:
 - `prompt-history-sync.timer` runs about every 15 minutes and reads roadmap,
   codex-usage, all `ChatGPTExport-*` archives below `~/Documents/ChatGPT`, and
   the read-only switcher database. Importer checkpoints live in the derived DB.
+  The exporter importer reads normalized JSON or Markdown-only archives.
+  Markdown supplies message text and identity without inventing timestamps or
+  graph edges. Previously imported JSON evidence retains priority.
   Unchanged files are skipped before parsing; file identity, size, nanosecond mtime
   and ctime are checked (SQLite inputs include their WAL). Changes invalidate the
   checkpoint, including replacements, schema changes and retroactive corrections.
