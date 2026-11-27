@@ -146,7 +146,11 @@ transcript normalization:
   checkpoint, including replacements, schema changes and retroactive corrections.
   Exporter manifests alone cannot suppress conversation checks.
 - `prompt-history-transcripts.timer` runs about hourly and refreshes the much
-  heavier Session Bandit Codex transcript bridge.
+  heavier Session Bandit Codex transcript bridge and the native Codex item history.
+  Native history checkpoints each conversation after its first import. Later runs
+  read item updates from Codex's committed rollout position. A database replacement
+  or schema change resets the checkpoints. Conversations without usable position
+  metadata are read in full. Checkpoints and imported records commit together.
 - Both services share one local `flock` so they cannot write the derived SQLite
   database concurrently.
 
