@@ -49,6 +49,11 @@ python3 -m prompt_history.cli ingest-session-bandit \
   --input ~/.local/share/prompt-history/session-bandit-codex.jsonl
 ```
 
+The hourly Fedora timer imports changed rollouts directly with `tools.ingest_transcripts`.
+Its checkpoints share the warehouse transaction. A changed rollout also
+replays its sibling rollouts in upstream order when they share one session ID.
+The commands above remain available for a standalone JSONL snapshot.
+
 The Session Bandit adapter contributes full normalized transcript/provenance.
 It deliberately creates no `executions`: `codex-usage` remains authoritative
 for model/reasoning/token/tool-call/duration/result metrics, preventing cost

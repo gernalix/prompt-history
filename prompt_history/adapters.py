@@ -291,7 +291,10 @@ def ingest_session_bandit_export(conn: sqlite3.Connection, input_path: str | Pat
     this adapter contributes transcript/provenance without double-counting cost.
     """
     path = Path(input_path).expanduser()
-    sessions = _json_records(path)
+    return ingest_session_bandit_records(conn, _json_records(path))
+
+
+def ingest_session_bandit_records(conn: sqlite3.Connection, sessions) -> int:
     count = 0
 
     with atomic(conn):
