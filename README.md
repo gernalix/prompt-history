@@ -355,3 +355,10 @@ revisited once through versioned checkpoints; until then, unverified messages
 are excluded and shown as pending, rather than treating all assistant text as
 visible. Missing dates are excluded and counted explicitly. Archive gaps remain
 gaps; this dashboard does not establish archive completeness.
+
+## Procedura per agenti
+
+1. **Prepara.** Apri `AGENTS.md` e `project-capsule.yaml` nella radice; verifica con `git status --short --branch` e `git rev-parse HEAD` quale sorgente stai leggendo.
+2. **Esegui.** Per un risultato mancante, verifica sorgente, chiave di provenienza, checkpoint d'importazione e riga della proiezione. Riproduci gli aggiornamenti incrementali con un corpus sintetico e controlla il secondo passaggio. Per indici semantici conferma versione e copertura del modello offline. Un rebuild è ammesso nella destinazione derivata prevista e va verificato con i conteggi della proiezione.
+3. **Valida.** Per una modifica esegui `mv-workflow plan --base origin/<ramo-canonico>` e `mv-workflow check --mapped --base origin/<ramo-canonico>` da quel worktree. Sostituisci `<ramo-canonico>` con il ramo indicato dal progetto. Se il piano segnala un percorso senza verifica, esegui il controllo pertinente definito nella capsula e registra il motivo della scelta. Per una regressione generale usa `mv-workflow check --select test_full`.
+4. **Registra.** Registra SHA, comando, exit code e prova osservata. Usa `PASS_LOCAL` per i controlli riusciti su Fedora. Riporta a parte il riscontro operativo eventualmente richiesto e il punto esatto da cui riprendere in caso di blocco.

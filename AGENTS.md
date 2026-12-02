@@ -24,3 +24,5 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 \`\`\`
 
 Stop after the relevant acceptance criteria pass. No unrelated cleanup or refactors.
+
+Per diagnosi, verifiche e passaggio di consegne consulta la [procedura per agenti](README.md#procedura-per-agenti).
