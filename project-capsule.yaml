@@ -229,7 +229,7 @@ references:
   c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
     writes or dispatcher use.
 freshness:
-  reviewed_commit: df03ddc278fb712d571570f9a79c92fe943d3cce
+  reviewed_commit: 6a05c2b628e4e20ac5bde692840900572f1e046e
   watch_paths:
   - prompt_history
   - schema
