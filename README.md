@@ -241,6 +241,76 @@ after preserving any derived records ingested since that backup. Never restore a
 upstream database. Inspect allocation with `db-stats --db PATH`; an empty freelist
 alone is not evidence that message text or provenance may be deleted.
 
+## Local conversation search
+
+`search` finds original conversations using messages already in the warehouse.
+It returns one best matching message per conversation, with a snippet, source,
+conversation and message IDs, and a ChatGPT or Codex Desktop link when the ID
+has the native UUID format. Included sources are ChatGPT exports, native Codex
+history and Codex session transcripts. ChatGPT assistant rows require visibility
+metadata or a selected-branch Markdown import. System messages, tool payloads
+and hidden reasoning are outside the search. Coverage depends on the imports.
+
+```bash
+python3 -m prompt_history.cli search --mode lexical --text 'SQLITE_BUSY'
+python3 -m prompt_history.cli semantic-index --per-source 8
+python3 -m prompt_history.cli search --mode hybrid --text 'Come recuperare una copia precedente?' \
+  --after 2026-11-01 --before 2026-12-03 --project example-repo
+```
+
+Use `--stdin` in place of `--text` for queries that should stay out of process
+arguments and shell history. Dates are UTC, with an inclusive start and an
+exclusive end. Undated rows are included when neither date is set. Project
+matching uses recorded project IDs, repo and Codex project labels, or the local
+read-only Codex thread index. ChatGPT rows lacking a recorded project are
+searchable without the project filter. `--mode semantic` and `--mode lexical`
+run each ranking independently. The hybrid result reports the count of indexed
+messages available after filters, and uses FTS5 when that count is zero.
+
+`semantic-index` maintains a bounded pilot sample in the same SQLite database.
+It takes at most 512 candidates per source in descending source-key order,
+limits each conversation to two messages per source and defaults to 16 messages
+per source (maximum 128). It encodes up to three passages per message. The
+optional date and project arguments restrict this candidate sample. Repeating
+the command with the same arguments reuses valid vectors. Changed text or
+visibility invalidates the vector during the warehouse write. A message deleted
+from the warehouse loses its vector in the same transaction. The index respects
+the archive retention policy described above. Re-run `semantic-index` after an
+import to fill gaps or change the pilot sample. No new writer or timer is needed.
+
+The optional Fedora runtime uses the CPU build of CrispEmbed v0.17.21 and
+`multilingual-e5-small-q8_0.gguf` from the revision below (approximately 126 MiB on disk). Extract the release into a private directory,
+keep `crispembed` next to its shared libraries, and use `--embedder` and `--model`
+to select verified paths. The defaults are `embeddings/runtime/crispembed` and
+`embeddings/e5-small-q8.gguf` under `~/.local/share/prompt-history/`. Verify these
+SHA-256 hashes before using either asset.
+
+| Asset | SHA-256 |
+| --- | --- |
+| [CrispEmbed CPU release](https://github.com/CrispStrobe/CrispEmbed/releases/tag/v0.17.21), `crispembed-linux-x86_64.tar.gz` | `23be24dc94ab00f34ca2e1f406c54ea477de4aeedf138a6c63460c609a92d09e` |
+| [E5-small Q8 model revision](https://huggingface.co/cstr/multilingual-e5-small-GGUF/tree/178420da727e544c2689e89b6648b205ad176eda) | `0a34067a40f25d3149b36885faa62bee0e5284d0f9edc102acfc00e115d953e8` |
+
+Inference uses the existing Bubblewrap isolation, with networking disabled and
+only the runtime, model and system libraries mounted. Text goes through stdin.
+The worker uses low CPU and I/O priority, up to two CPU threads and batches of
+at most eight passages. It checks memory availability and pressure before each
+batch. Search output contains private evidence, so it is available via the CLI.
+The existing activity dashboard serves aggregate metrics over its Tailscale route.
+
+Run the reproducible benchmark with the same verified model and runtime. It
+compares expected-source recall and reciprocal rank at five, latency over three
+passes, and peak RSS inside the inference sandbox. The fixture has 30 synthetic
+messages and 12 labeled queries, including literal terms, cross-language and
+paraphrase cases, and date/project filters. Metrics describe this fixture.
+
+```bash
+benchdir=$(mktemp -d)
+for mode in prepare lexical semantic hybrid; do
+  nice -n 10 ionice -c 3 python3 -m tools.benchmark_search "$mode" \
+    --db "$benchdir/fixture.sqlite" --embedder /path/to/crispembed --model /path/to/model.gguf
+done
+```
+
 ## Private activity dashboard
 
 Run `python3 -m prompt_history.activity_server` and open

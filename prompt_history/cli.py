@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
-import re
 import sqlite3
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,18 +21,13 @@ from .adapters import (
 )
 from .codex_history import ingest_codex_history
 from .store import connect, init_db
+from .search import DEFAULT_DB, DEFAULT_THREADS, PASSAGE_CHARS, Filters, fts_query, refresh, search
+from .embeddings import DEFAULT_MODEL, DEFAULT_RUNTIME, LocalEmbedder
 
 
 def _print_rows(rows: list[sqlite3.Row]) -> None:
     for row in rows:
         print(json.dumps(dict(row), ensure_ascii=False, sort_keys=True))
-
-
-def _fts_query(text: str) -> str:
-    tokens = re.findall(r"[\w-]{3,}", text, flags=re.UNICODE)
-    if not tokens:
-        raise ValueError("search text has no usable terms")
-    return " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens[:24])
 
 
 def cmd_init(args: argparse.Namespace) -> None:
@@ -57,7 +54,7 @@ def cmd_similar(args: argparse.Namespace) -> None:
     conn = connect(args.db)
     try:
         clauses = ["prompt_fts MATCH ?"]
-        params: list[Any] = [_fts_query(args.text)]
+        params: list[Any] = [fts_query(args.text)]
         if args.repo:
             clauses.append("p.repo=?")
             params.append(args.repo)
@@ -79,6 +76,41 @@ def cmd_similar(args: argparse.Namespace) -> None:
         _print_rows(rows)
     finally:
         conn.close()
+
+
+def cmd_search(args):
+    from .activity import readonly
+    text = args.text if args.text is not None else sys.stdin.read(PASSAGE_CHARS + 2)
+    if len(text) > PASSAGE_CHARS + 1:
+        raise SystemExit('search query is too long')
+    embedder = LocalEmbedder(args.embedder, args.model) if args.mode != 'lexical' else None
+    try:
+        with closing(readonly(args.db)) as conn:
+            conn.row_factory = sqlite3.Row
+            deadline = time.monotonic() + 10
+            conn.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+            result = search(conn, text, mode=args.mode, filters=Filters(args.after, args.before, args.project),
+                            threads=args.threads, limit=args.limit, embedder=embedder)
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+    except sqlite3.OperationalError as exc:
+        message = ('local search exceeded its SQLite budget' if exc.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT
+                   else 'local search database unavailable')
+        raise SystemExit(message) from None
+    print(json.dumps(result, ensure_ascii=False))
+
+
+def cmd_semantic_index(args):
+    if not Path(args.db).expanduser().is_file():
+        raise SystemExit('existing prompt-history warehouse required')
+    try:
+        with closing(connect(args.db)) as conn:
+            result = refresh(conn, LocalEmbedder(args.embedder, args.model), db=args.db,
+                             filters=Filters(args.after, args.before, args.project),
+                             threads=args.threads, per_source=args.per_source)
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+    print(json.dumps(result))
 
 
 def _model_rows(conn: sqlite3.Connection, repo: str | None, task_type: str | None) -> list[sqlite3.Row]:
@@ -327,6 +359,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task-type")
     p.add_argument("--limit", type=int, default=10)
     p.set_defaults(func=cmd_similar)
+
+    for name in ('search', 'semantic-index'):
+        p = sub.add_parser(name)
+        p.add_argument('--db', default=DEFAULT_DB)
+        p.add_argument('--threads', default=DEFAULT_THREADS)
+        p.add_argument('--after', help='Inclusive UTC date (YYYY-MM-DD)')
+        p.add_argument('--before', help='Exclusive UTC date (YYYY-MM-DD)')
+        p.add_argument('--project', help='Exact project ID, repo or Codex project name')
+        p.add_argument('--embedder', default=DEFAULT_RUNTIME)
+        p.add_argument('--model', default=DEFAULT_MODEL)
+        if name == 'search':
+            query = p.add_mutually_exclusive_group(required=True)
+            query.add_argument('--text')
+            query.add_argument('--stdin', action='store_true', help='Read one query without adding it to argv')
+            p.add_argument('--mode', choices=('lexical', 'semantic', 'hybrid'), default='hybrid')
+            p.add_argument('--limit', type=int, default=10)
+            p.set_defaults(func=cmd_search)
+        else:
+            p.add_argument('--per-source', type=int, default=16)
+            p.set_defaults(func=cmd_semantic_index)
 
     p = sub.add_parser("model-stats")
     p.add_argument("--db", required=True)
