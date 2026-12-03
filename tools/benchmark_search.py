@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import resource
@@ -11,7 +12,7 @@ from time import perf_counter
 from uuid import UUID
 
 from prompt_history.embeddings import LocalEmbedder
-from prompt_history.search import Filters, refresh, search
+from prompt_history.search import Filters, _has_index, refresh, search
 from prompt_history.store import init_db, upsert_prompt
 
 # One message per fictional conversation. The labels identify the answer to
@@ -78,7 +79,7 @@ def main():
         # Exclusive fixture creation under a caller-created private directory.
         with args.db.open('xb'):
             args.db.chmod(0o600)
-        with sqlite3.connect(args.db) as conn:
+        with closing(sqlite3.connect(args.db)) as conn, conn:
             init_db(conn)
             for i, (name, body) in enumerate(DOCUMENTS.items(), start=1):
                 upsert_prompt(conn, {'source': 'chatgpt' if i % 2 else 'codex-native-history',
@@ -95,8 +96,15 @@ def main():
     else:
         samples = []
         ranks = {}
-        with sqlite3.connect(args.db.absolute().as_uri() + '?mode=ro', uri=True) as conn:
+        with closing(sqlite3.connect(args.db.absolute().as_uri() + '?mode=ro', uri=True)) as conn:
             conn.row_factory = sqlite3.Row
+            if args.mode != 'lexical':
+                indexed = 0
+                if _has_index(conn):
+                    indexed = conn.execute('''SELECT count(*) FROM prompt_vectors JOIN prompts USING(prompt_uid)
+                                              WHERE recipe=?''', (embedder.recipe,)).fetchone()[0]
+                if indexed != len(DOCUMENTS):
+                    raise RuntimeError('fixture index has incomplete coverage')
             for _ in range(args.repeats):
                 for name, query, expected, filters in QUERIES:
                     start = perf_counter()
