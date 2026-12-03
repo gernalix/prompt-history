@@ -25,7 +25,7 @@ class ActivityTests(unittest.TestCase):
     def test_canonical_mirrors_timezone_and_repeated_messages(self):
         with tempfile.TemporaryDirectory() as temp:
             db=Path(temp)/'history.sqlite'; threads=Path(temp)/'threads.sqlite'
-            with sqlite3.connect(threads) as conn:
+            with closing(sqlite3.connect(threads)) as conn, conn:
                 conn.execute('CREATE TABLE threads(id,source,originator)')
                 conn.executemany('INSERT INTO threads VALUES(?,?,?)',[
                     ('desktop','vscode','Codex Desktop'),('cli','cli',None),('worker','exec','codex_exec')])
