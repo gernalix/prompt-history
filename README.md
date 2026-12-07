@@ -241,6 +241,24 @@ after preserving any derived records ingested since that backup. Never restore a
 upstream database. Inspect allocation with `db-stats --db PATH`; an empty freelist
 alone is not evidence that message text or provenance may be deleted.
 
+### SQLite test fixtures: connection lifetime
+
+**Status:** verified locally on 2026-12-03. **Scope:** activity tests only.
+
+A `sqlite3.Connection` context manager commits or rolls back; it does not
+close the connection. For temporary fixture databases, put
+`closing(sqlite3.connect(path))` outside the transaction context so the
+transaction exits before the handle is closed. The reference is
+[`tests/test_activity.py`](tests/test_activity.py).
+
+Recheck with:
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -W always::ResourceWarning -m unittest discover -s tests -p test_activity.py -v
+```
+
+Expected: six tests pass and standard error contains no `ResourceWarning`.
+This check uses temporary fixtures, not the live derived database.
+
 ## Local conversation search
 
 `search` finds original conversations using messages already in the warehouse.
