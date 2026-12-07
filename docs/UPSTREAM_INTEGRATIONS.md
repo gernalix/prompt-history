@@ -22,7 +22,13 @@ Build/run ChatGPTExporter separately and point `ingest-chatgpt-exporter` (or
 ```text
 ChatGPTExport-*/
   conversations/<conversation-id>/conversation.json
+  conversations/<conversation-id>/conversation.json.gz
 ```
+
+The compressed form contains the original Web JSON and the normalized
+conversation. The importer indexes the normalized fields and retains the
+compressed member as independent rebuild evidence. Legacy Markdown and
+plain normalized JSON remain readable and share canonical message identities.
 
 It preserves conversation/message identity, parent relations, title, timestamp,
 model slug, workspace fingerprint and membership metadata. It intentionally

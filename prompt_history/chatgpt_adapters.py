@@ -6,7 +6,9 @@ existing canonical evidence-store contract, without owning capture or runtime.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
 import re
 import sqlite3
@@ -286,7 +288,7 @@ def _record_chatgpt_exporter_archive(
 
 @_transactional
 def ingest_chatgpt_exporter_archive(conn: sqlite3.Connection, archive_path: str | Path) -> int:
-    """Ingest ChatGPTExporter normalized JSON or rendered Markdown read-only.
+    """Ingest ChatGPTExporter normalized JSON, compressed archives or rendered Markdown read-only.
 
     ChatGPTExporter is an MIT upstream that already owns live Web capture. This
     adapter deliberately consumes its stable normalized archive instead of
@@ -310,18 +312,23 @@ def ingest_chatgpt_exporter_archive(conn: sqlite3.Connection, archive_path: str 
         path for archive_root in archive_roots
         for path in (archive_root / "conversations").glob("*/conversation.json")
     )
+    compressed_paths = sorted(
+        path for archive_root in archive_roots
+        for path in (archive_root / "conversations").glob("*/conversation.json.gz")
+    )
     markdown_paths = sorted(
         path for archive_root in archive_roots
         for path in (archive_root / "conversations").glob("*/conversation.md")
     )
-    if not json_paths and not markdown_paths:
+    if not json_paths and not compressed_paths and not markdown_paths:
         raise ValueError(f"no ChatGPTExporter conversations under {root}")
 
     count = 0
-    for path in (*json_paths, *markdown_paths):
+    for path in (*json_paths, *compressed_paths, *markdown_paths):
         marker_key = f"v{CHATGPT_EXPORTER_INGEST_VERSION}:{path.relative_to(root).as_posix()}"
         markdown = path.suffix == ".md"
-        version = "v1:exporter-md" if markdown else "v4:exporter"
+        compressed = path.suffix == ".gz"
+        version = "v1:exporter-gzip" if compressed else "v1:exporter-md" if markdown else "v4:exporter"
         checkpoint_key = f"{version}:{path}"
         with open_member(root, path) as handle:
             before = file_stamp(handle)
@@ -346,7 +353,22 @@ def ingest_chatgpt_exporter_archive(conn: sqlite3.Connection, archive_path: str 
                 put(conn, checkpoint_key, before)
                 _record_chatgpt_exporter_file(conn, source_key=marker_key, digest=marker_digest)
             continue
-        conversation = json.loads(payload)
+        if compressed:
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(payload)) as archive:
+                    content = archive.read(256 * 1024**2 + 1)
+                if len(content) > 256 * 1024**2:
+                    raise ValueError("archive exceeds the decompression limit")
+                conversation = json.loads(content)
+                if (not isinstance(conversation, dict) or conversation.get("archiveSchemaVersion") != 1
+                        or conversation.get("provider") != "chatgpt-web"
+                        or conversation.get("conversationId") != path.parent.name
+                        or not isinstance(conversation.get("original"), dict)):
+                    raise ValueError("compressed archive identity or schema mismatch")
+            except (OSError, EOFError, ValueError):
+                raise ValueError("invalid compressed ChatGPT archive") from None
+        else:
+            conversation = json.loads(payload)
         if not isinstance(conversation, dict):
             continue
         if conversation.get("provider") not in {None, "chatgpt-web"}:
