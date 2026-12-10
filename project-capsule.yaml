@@ -20,8 +20,10 @@ architecture:
     incremental.py tracks source fingerprints/checkpoints; maintenance.py owns guarded
     derived-store maintenance. cli.py composes these modules. Browser extension/research
     capture remains explicit and separately bounded. activity.py reads derived evidence and
-    local thread sources in read-only mode. activity_server.py exposes the private ChatGPT and
-    Codex activity dashboard through its source-defined service.
+    local thread sources in read-only mode. activity_server.py exposes the private ChatGPT
+    and Codex activity dashboard through its source-defined service. The ChatGPT adapter can
+    read the compressed Web archive format, while the benchmark rejects incomplete semantic
+    fixtures.
   entrypoints:
   - prompt_history/cli.py
   important_paths:
@@ -229,7 +231,7 @@ references:
   c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
     writes or dispatcher use.
 freshness:
-  reviewed_commit: 6a05c2b628e4e20ac5bde692840900572f1e046e
+  reviewed_commit: 304775ebed6640112b29f0dc5e57912a32379872
   watch_paths:
   - prompt_history
   - schema
