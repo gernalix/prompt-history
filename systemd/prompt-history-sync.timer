@@ -2,8 +2,7 @@
 Description=Periodic prompt history sync
 
 [Timer]
-OnBootSec=5min
-OnUnitActiveSec=15min
+OnCalendar=*:0/15
 Persistent=true
 Unit=prompt-history-sync.service
 
