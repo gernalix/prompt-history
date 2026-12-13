@@ -23,7 +23,8 @@ architecture:
     local thread sources in read-only mode. activity_server.py exposes the private ChatGPT
     and Codex activity dashboard through its source-defined service. The ChatGPT adapter can
     read the compressed Web archive format, while the benchmark rejects incomplete semantic
-    fixtures.
+    fixtures. Persistent calendar timers schedule sync every quarter hour and transcript
+    refresh at minute seven of each hour.
   entrypoints:
   - prompt_history/cli.py
   important_paths:
@@ -37,6 +38,8 @@ architecture:
   - prompt_history/activity.py
   - prompt_history/activity_server.py
   - systemd/prompt-history-dashboard.service
+  - systemd/prompt-history-sync.timer
+  - systemd/prompt-history-transcripts.timer
 dependencies:
 - name: Python standard library and system SQLite
   purpose: Offline policy, data and fixture verification.
@@ -231,7 +234,7 @@ references:
   c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
     writes or dispatcher use.
 freshness:
-  reviewed_commit: 304775ebed6640112b29f0dc5e57912a32379872
+  reviewed_commit: f2be8f67502f5709e9ad44085fe56b91c4056008
   watch_paths:
   - prompt_history
   - schema
