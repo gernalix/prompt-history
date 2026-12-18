@@ -1,1 +1,7 @@
-{}
+{
+  "inactive-service-v1": {
+    "classifier_sha": "c048501c6400ca2d2b5b8049a19f87b7be8d533caee9c0eed3646ed625d1ad6a",
+    "verification": "controlled-query-contract",
+    "version": "5be298d04a3714e90fc148408fb7e3a994ee28ebe8d5e698972ca094271ebdfd"
+  }
+}
