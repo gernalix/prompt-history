@@ -9,3 +9,6 @@ ExecStartPre=/usr/bin/mkdir -p %h/.local/state/prompt-history
 ExecStart=/usr/bin/flock -w 120 %h/.local/state/prompt-history/sync.lock /usr/bin/python3 -m tools.ingest_transcripts --db %h/.local/share/prompt-history/prompt_history.sqlite --core %h/.local/share/prompt-history/upstream/session-bandit/packages/core/dist/index.js --sessions %h/.codex/sessions
 
 ExecStartPost=/usr/bin/flock -w 120 %h/.local/state/prompt-history/sync.lock /usr/bin/python3 -m prompt_history.cli ingest-codex-history --db %h/.local/share/prompt-history/prompt_history.sqlite --input %h/.codex/thread_history_1.sqlite
+# Optional local analytics after successful ingestion. Keep capture independent.
+ExecStartPost=-/usr/bin/flock -w 120 %h/.local/state/prompt-history/sync.lock /usr/bin/env OPENBLAS_NUM_THREADS=1 /usr/bin/nice -n 10 /usr/bin/python3 -B -m tools.process_review --limit 512
+ExecStartPost=-/usr/bin/env OPENBLAS_NUM_THREADS=1 /usr/bin/nice -n 10 /usr/bin/python3 -B %h/MegaVault/tools/skill_evaluation/conversation_review.py
