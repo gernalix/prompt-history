@@ -115,3 +115,13 @@ class ProcessTest(unittest.TestCase):
         db.close()
         self.assertEqual(turn_outcomes(path, self.origin)['cli'],
                          dict(interrupted=1, completed=1, inProgress=1, measured=1, duration_ms=100))
+
+    def test_policy_only_revisits_native_conversations(self):
+        ingest_records(self.db, [self.event(1), dict(kind='prompt', source=WEB, source_key='w:1',
+            message_id='1', conversation_id='w', role='user', prompt_text='fixture', text_quality=100,
+            metadata=dict(activity_version=1, recipient='all'))])
+        self.assertEqual(self.run_review()['analyzed'],2)
+        result=self.run_review(empty_search=True)
+        self.assertEqual((result['analyzed'],result['reused']),(1,1))
+        back=self.run_review(empty_search=False)
+        self.assertEqual((back['analyzed'],back['reused']),(1,1))

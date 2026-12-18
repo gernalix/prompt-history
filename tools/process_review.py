@@ -34,7 +34,7 @@ def discover(traces):
     return {f'{a} -> {b}': n for (a, b), n in graph.items()}
 
 
-def revisions(db, origin, recipe):
+def revisions(db, origin, recipe, *, native_policy=None):
     heads = defaultdict(hashlib.sha256)
     # This compact table also invalidates a reversion to a previously seen hash.
     for source, key, digest in db.execute("""
@@ -59,6 +59,8 @@ def revisions(db, origin, recipe):
             skipped['legacy_overlap'] += 1
             continue
         digest.update(canonical_json([recipe, client, source]).encode())
+        if source == NATIVE and native_policy:
+            digest.update(native_policy.encode())
         result[source + ':' + cid] = (source, cid, client, digest.hexdigest())
     return result, dict(skipped)
 
@@ -118,7 +120,8 @@ def publish(path, report):
 def refresh(db, origin, output, *, miner=discover, engine=None, limit=None, sample=None, batch=256, outcomes=None, empty_search=False):
     engine = engine or version('pm4py')
     previous = json.loads(output.read_text()) if output.exists() else {}
-    wanted, excluded = revisions(db, origin, [RECIPE, engine, POLICY] if empty_search else [RECIPE, engine])
+    wanted, excluded = revisions(db, origin, [RECIPE, engine],
+                                 native_policy=POLICY if empty_search else None)
     if sample:
         wanted = {k: v for k, v in wanted.items() if v[1] in sample.get(v[0] + ':' + v[2], ())}
     old = previous.get('cases', {})
