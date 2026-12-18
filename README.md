@@ -385,7 +385,8 @@ gaps; this dashboard does not establish archive completeness.
 
 Use the installed Fedora checkout. The hourly transcript unit runs the two
 optional post-steps after the original ingesters. An ingestion PASS alone does
-not attest either report. No new database, provider call or timer is involved.
+not attest either report. The miner is local. The downstream MegaVault review
+can use isolated Codex for synthetic challenges under its own quota limits.
 The first command takes the same writer lock as sync, even though its connection
 is read-only. The second runs outside that lock.
 
@@ -459,3 +460,23 @@ distinct observed state. A failed service or mutating service command is never
 reclassified by this contract. Negative process and executable discovery
 queries are also distinct observations. Only native checkpoints are revisited
 when the active set changes.
+
+### Independent evidence for Codex improvements
+
+The local reader records categorical command and terminal diagnostics, temporal
+overlap of adjacent failures and successes, and changes in output between
+identical successful commands. The private report never stores command
+arguments, output bodies or output digests. Procedures and verification
+signals remain observations. A successful test summary can support a visible
+check only between the end of the last recorded edit and the start of
+publication in that turn. It does not certify the particular commit.
+
+The downstream evaluator can deliver finite-state analysis programs through
+the existing writer in `prompt_history/review_programs.json`. Their alphabets
+and decisions are closed. The reader executes only bounded table lookups.
+Activation requires an exact program digest and matching engine source in
+the evaluation registry. Missing data, deactivation or a version mismatch
+uses the original behavior. A changed program or engine refreshes native
+checkpoints. The original prediction pairs used for the prospective study
+remain independent of refined diagnostics. The integrated evaluator owns
+cost accounting, validation on independent examples and withdrawal.

@@ -8,6 +8,7 @@ import shlex
 from .search import VISIBLE
 from .search_outcome import expected_empty_search
 from .recorded_outcomes import classification
+from . import review_programs as review
 
 NATIVE = 'codex-native-history'
 LEGACY = 'codex-session-bandit'
@@ -106,7 +107,7 @@ def rows(conn, source, cid):
                         (NATIVE, source, cid + ':', cid + ';', cid, NATIVE))
 
 
-def sequence(conn, source, cid, counts, observe, *, empty_search=False, outcome_rules=()):
+def sequence(conn, source, cid, counts, observe, *, empty_search=False, outcome_rules=(), programs=None):
     turns = defaultdict(list)
     for mid, role, created, text, raw, parent in rows(conn, source, cid):
         if not mid:
@@ -164,20 +165,33 @@ def sequence(conn, source, cid, counts, observe, *, empty_search=False, outcome_
                     counts['observed_'+observed]+=1
                     break
         error = failure_class(item) if state == 'error' else None
+        evidence = {}
+        output_hash = None
+        if kind == 'commandExecution':
+            evidence = review.command_evidence(item, state, programs or {})
+            output = item.get('aggregatedOutput')
+            if identity and state == 'ok' and isinstance(output, str):
+                output_hash = hashlib.sha256(output.encode()).digest()
         turns[turn].append((ordinal, mid, label, state, identity, error,
-                            elapsed(meta, item), meta.get('started_at_ms'), meta.get('completed_at_ms')))
+                            elapsed(meta, item), meta.get('started_at_ms'), meta.get('completed_at_ms'),
+                            evidence, output_hash))
     return turns
 
 
-def analyze(conn, source, cid, client, discover, *, empty_search=False, outcome_rules=()):
+def analyze(conn, source, cid, client, discover, *, empty_search=False, outcome_rules=(), programs=None):
     counts, signals, edges, examples = Counter(), Counter(), Counter(), {}
     costs, pairs = defaultdict(Counter), defaultdict(Counter)
+    review_data = review.facts()
 
     def observe(key, mid):
         signals[key] += 1
         examples.setdefault(key, mid)
+        if key.startswith(('preference:', 'automation:')) and key.count(':') == 1:
+            category, topic = key.split(':')
+            review.count(review_data, 'procedure:' + topic, category)
 
-    turns = sequence(conn, source, cid, counts, observe, empty_search=empty_search, outcome_rules=outcome_rules)
+    turns = sequence(conn, source, cid, counts, observe, empty_search=empty_search,
+                     outcome_rules=outcome_rules, programs=programs)
     if source != NATIVE:
         records = turns.get(None, [])
         counts['visible'] = len(records)
@@ -195,21 +209,39 @@ def analyze(conn, source, cid, client, discover, *, empty_search=False, outcome_
             events.sort()
             labels, last = [], None
             tested = changed = False
+            last_output = change_end = runner_end = previous_edge = None
             streak = 0
             counts['turns'] += 1
-            for _, mid, label, state, identity, error, ms, start, end in events:
+            for _, mid, label, state, identity, error, ms, start, end, evidence, output_hash in events:
                 if label in ('message', 'user', 'final'):
                     labels.append(label)
+                    previous_edge = None
                     if label == 'user':
                         last = None
+                        change_end = runner_end = None
                     continue
+                review.tally(review_data, label, error, evidence)
+                if previous_edge and previous_edge[1] == 'error' and state == 'ok':
+                    prior, _, finished = previous_edge
+                    relation = 'unknown_clock'
+                    if type(finished) is int and type(start) is int:
+                        relation = 'ordered' if finished <= start else 'overlap'
+                    review.count(review_data, f'recovery:{prior}:{label}', relation)
+                previous_edge = label, state, end
                 labels.append(f'{label}.{state}')
                 counts['operations'] += 1
                 if state == 'stopped':
                     counts['explicit_stops'] += 1
                 if error:
                     counts['reported_failures'] += 1
-                    observe('guardrail:' + label + ':' + error, mid)
+                    # Preserve the frozen GEPA recovery labels and every failure.
+                    # Strong terminal evidence refines the actionable diagnostic only.
+                    diagnostic = evidence.get('cause') or error
+                    if error == 'permission':
+                        diagnostic = error
+                    if diagnostic != error:
+                        counts['refined_failure_evidence'] += 1
+                    observe('guardrail:' + label + ':' + diagnostic, mid)
                 cost = costs[label]
                 cost['calls'] += 1
                 if ms is not None:
@@ -220,12 +252,23 @@ def analyze(conn, source, cid, client, discover, *, empty_search=False, outcome_
                         cost['over_30s'] += 1
                 if label == 'fileChange' and state == 'ok':
                     tested, changed = False, True
+                    change_end, runner_end = end, None
                 if label == 'test' and state == 'ok':
                     tested = True
+                if evidence.get('test') and state == 'ok':
+                    counts['confirmed_test_commands'] += 1
+                    if (type(change_end) is int and type(start) is int and type(end) is int
+                            and change_end <= start <= end):
+                        runner_end = end
                 if label == 'publish' and changed and not tested:
-                    counts['publish_without_visible_test'] += 1
-                    observe('workflow:verify', mid)
+                    if runner_end is not None and type(start) is int and runner_end <= start:
+                        counts['publish_with_additional_test_evidence'] += 1
+                        review.count(review_data, 'workflow:verify', 'resolved_observation')
+                    else:
+                        counts['publish_without_visible_test'] += 1
+                        observe('workflow:verify', mid)
                 previous = last
+                previous_output, last_output = last_output, output_hash
                 last = (identity, label, state, error, end)
                 if not identity or not previous or not previous[0]:
                     streak = 0
@@ -259,10 +302,15 @@ def analyze(conn, source, cid, client, discover, *, empty_search=False, outcome_
                 elif prev_id == identity and prev_state == state == 'ok':
                     counts['repeat_success'] += 1
                     observe('automation:repeat:' + label, mid)
+                    comparison = 'unknown_output'
+                    if previous_output is not None and output_hash is not None:
+                        comparison = 'same_output' if previous_output == output_hash else 'changed_output'
+                    review.count(review_data, 'automation:repeat:' + label, comparison)
                 streak = 0
             if 'user' in labels and 'final' not in labels:
                 counts['without_recorded_final'] += 1
             edges.update(discover([labels]))
     return dict(client=client, source=source, counts=dict(counts), costs=dict(costs),
                 edges=dict(edges), signals=dict(signals), examples=examples,
-                recoveries=[[*key, dict(metrics)] for key, metrics in sorted(pairs.items())])
+                recoveries=[[*key, dict(metrics)] for key, metrics in sorted(pairs.items())],
+                review=review_data)
