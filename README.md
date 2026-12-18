@@ -380,3 +380,60 @@ gaps; this dashboard does not establish archive completeness.
 2. **Esegui.** Per un risultato mancante, verifica sorgente, chiave di provenienza, checkpoint d'importazione e riga della proiezione. Riproduci gli aggiornamenti incrementali con un corpus sintetico e controlla il secondo passaggio. Per indici semantici conferma versione e copertura del modello offline. Un rebuild è ammesso nella destinazione derivata prevista e va verificato con i conteggi della proiezione.
 3. **Valida.** Per una modifica esegui `mv-workflow plan --base origin/<ramo-canonico>` e `mv-workflow check --mapped --base origin/<ramo-canonico>` da quel worktree. Sostituisci `<ramo-canonico>` con il ramo indicato dal progetto. Se il piano segnala un percorso senza verifica, esegui il controllo pertinente definito nella capsula e registra il motivo della scelta. Per una regressione generale usa `mv-workflow check --select test_full`.
 4. **Registra.** Registra SHA, comando, exit code e prova osservata. Usa `PASS_LOCAL` per i controlli riusciti su Fedora. Riporta a parte il riscontro operativo eventualmente richiesto e il punto esatto da cui riprendere in caso di blocco.
+
+## Local process review
+
+Use the installed Fedora checkout. The hourly transcript unit runs the two
+optional post-steps after the original ingesters. An ingestion PASS alone does
+not attest either report. No new database, provider call or timer is involved.
+The first command takes the same writer lock as sync, even though its connection
+is read-only. The second runs outside that lock.
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+flock -w 120 ~/.local/state/prompt-history/sync.lock python3 -B -m tools.process_review --limit 512
+python3 -B ~/MegaVault/tools/skill_evaluation/conversation_review.py
+```
+
+The miner needs PM4Py outside the standard-library ingesters. The Fedora
+3.15 x86-64 additions are pinned in `tools/process-requirements.txt`.
+With the existing system dependencies present, use
+`python3 -m pip install --user --only-binary=:all: --require-hashes -r tools/process-requirements.txt`.
+The downstream [review procedure](https://github.com/gernalix/MegaVault/blob/master/tools/skill_evaluation/README.md#analisi-delle-conversazioni)
+owns comparison with existing instructions and the experimental warning policy.
+For rollback restore the prior transcript unit without the two optional post-steps
+and run `systemctl --user daemon-reload`. Keep historical evidence.
+
+The private 0600 file `~/.local/state/prompt-history/process.json` contains
+per-conversation statistics, current digests and evidence locators. A native
+conversation wins over its entire Session Bandit mirror. This conservative
+choice can omit legacy-only fragments. Visible Web messages use only explicit
+parent relations. No paths cross branches or native turns. Unclassified clients
+and automated threads are excluded. The process graph counts PM4Py directly
+following activities in recorded order. It does not imply causality or serial
+execution. Explicit turn interruptions come separately from read-only
+`thread_turns`. A terminal state is not a judgment of task success.
+
+Only adjacent command attempts with verified non-overlapping bounds contribute
+to follow-up outcomes. Identity includes the complete command and working
+directory in memory. An identical failure followed by another failure is a
+review lead. Two such transitions extend a loop. A successful different
+command can be unrelated. Status codes can also mean an expected negative
+search. Slow calls use durationMs or the item's own start and end, with measured
+counts and a 30-second threshold. Sums can overlap. Sleep is separate. Test
+visibility before publication is a heuristic within one turn. Compound shell
+commands, indirect scripts and checks elsewhere can be missed. The existing
+model view is a separate warehouse-wide projection with its original denominators.
+
+Source heads invalidate the affected conversation, including corrections and
+reversions. The scan also checks pre-checkpoint Bandit identities. Bump RECIPE
+when classification changes. Atomic batches checkpoint progress. If pending is
+positive, repeat the same command or let the next hourly invocation continue.
+The evaluator defers until complete. A rebuild requires only a fresh private
+output directory. No source modification is needed. Verify JSON counters,
+freshness of the source and journal results separately. An unchanged run leaves
+the report untouched. Use `python3 -B -m tools.benchmark_process` under the same
+lock for a deterministic sample of up to 48 per client. Baseline reads visible
+rows and decodes native metadata. Both analysis passes include revision checks
+over the index. RSS is the running process high-water mark. No chat identifiers
+or contents are printed.

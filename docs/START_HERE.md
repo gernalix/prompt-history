@@ -9,6 +9,7 @@ before assuming a historical result still holds.
 | --- | --- |
 | A conversation is missing or stale | [Fedora import schedules](../README.md#fedora-runtime), then the relevant [upstream adapter](UPSTREAM_INTEGRATIONS.md). Compare source evidence and importer state; a healthy timer or a recent record is not proof of coverage. |
 | Need to find a prior conversation | [Local search and coverage limits](../README.md#local-conversation-search). Keep sensitive queries out of shell history. |
+| Need process anomalies or skill review evidence | [Local process review](../README.md#local-process-review). |
 | Need counts, comparisons or recommendations | [Analytics](../README.md#analytics) and [analytics policy](DATA_MODEL.md#analytics-policy). Count comparable canonical prompts and report sample size. |
 | Same item imported twice, or text was overwritten | [Canonical identity](DATA_MODEL.md#canonical-identity), [precedence](DATA_MODEL.md#text-precedence) and [provenance](DATA_MODEL.md#provenance-and-idempotency). |
 | Need a rebuild or FTS maintenance | [Incremental sync and maintenance](../README.md#incremental-sync-and-sqlite-maintenance). Use a separate empty derived destination for a rebuild; preserve the current database and all upstream inputs. |
