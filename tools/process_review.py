@@ -18,6 +18,7 @@ from uuid import uuid4
 from prompt_history.activity import classify, origins, readonly
 from prompt_history.filesystem import private_directory
 from prompt_history.process import LEGACY, NATIVE, WEB, analyze
+from prompt_history.native_projection import NATIVE_RECIPE, NativeRows
 from prompt_history.search import DEFAULT_DB, DEFAULT_THREADS
 from prompt_history.search_outcome import enabled, POLICY
 from prompt_history.recorded_outcomes import active
@@ -61,8 +62,10 @@ def revisions(db, origin, recipe, *, native_policy=None):
             skipped['legacy_overlap'] += 1
             continue
         digest.update(canonical_json([recipe, client, source]).encode())
-        if source == NATIVE and native_policy:
-            digest.update(native_policy.encode())
+        if source == NATIVE:
+            digest.update(NATIVE_RECIPE.encode())
+            if native_policy:
+                digest.update(native_policy.encode())
         result[source + ':' + cid] = (source, cid, client, digest.hexdigest())
     return result, dict(skipped)
 
@@ -139,8 +142,9 @@ def refresh(db, origin, output, *, miner=discover, engine=None, limit=None, samp
     for i, key in enumerate(dirty[:limit], 1):
         source, cid, client, digest = wanted[key]
         options = dict(empty_search=empty_search, outcome_rules=outcome_rules, programs=compiled)
-        cases[key] = dict(analyze(db, source, cid, client, miner, **options)
-                          if programs or outcome_rules or empty_search else analyze(db, source, cid, client, miner),
+        stream = NativeRows(db) if source==NATIVE else db
+        cases[key] = dict(analyze(stream, source, cid, client, miner, **options)
+                          if programs or outcome_rules or empty_search else analyze(stream, source, cid, client, miner),
                           digest=digest)
         if i % batch == 0 and i < len(dirty):
             publish(output, dict(recipe=RECIPE, engine=engine, cases=cases, pending=len(wanted)-len(cases)))

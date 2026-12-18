@@ -426,6 +426,13 @@ visibility before publication is a heuristic within one turn. Compound shell
 commands, indirect scripts and checks elsewhere can be missed. The existing
 model view is a separate warehouse-wide projection with its original denominators.
 
+Native command analysis recognizes the exact Codex execution archive adapter
+in the recorded Bash invocation. It reads the single original argument in memory.
+Compound commands retain their full text for classification and their single
+overall exit status. The projection neither runs shell text nor changes the archive,
+warehouse, hook or its settings. Changes to the native projection invalidate only
+native digests. The process-v2 interchange format remains stable.
+
 Source heads invalidate the affected conversation, including corrections and
 reversions. The scan also checks pre-checkpoint Bandit identities. Bump RECIPE
 when classification changes. Atomic batches checkpoint progress. If pending is

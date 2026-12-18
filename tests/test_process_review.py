@@ -1,11 +1,13 @@
 from collections import Counter
 import json
+import shlex
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 
 from prompt_history.process import LEGACY, NATIVE, WEB, elapsed, family
+from prompt_history.native_projection import ADAPTER, command
 from prompt_history.store import connect, init_db, ingest_records
 from tools.process_review import refresh, turn_outcomes
 
@@ -15,6 +17,40 @@ def graph(traces):
 
 
 class ProcessTest(unittest.TestCase):
+    def test_exact_native_projection_and_ambiguous_envelopes(self):
+        for original in ("rg -n 'text here' src","grep x a | head -1",'printf "$HOME"','git status'):
+            wrapped=shlex.join(['exec',ADAPTER,'-lc',original])
+            self.assertEqual(command(shlex.join(['/bin/bash','-lc',wrapped])),original)
+            for other in (wrapped+' ; true',wrapped+' x',wrapped.replace(ADAPTER,ADAPTER+'.bak'),
+                          wrapped.replace('exec ','echo '),shlex.join(['exec',ADAPTER,'-lc',wrapped])):
+                raw=shlex.join(['/bin/bash','-lc',other])
+                self.assertEqual(command(raw),raw)
+        direct='/bin/bash -lc "exec '+ADAPTER+" -lc 'rg absent src'"+'"'
+        self.assertEqual(command(direct),'rg absent src')
+        for raw in (direct+'; true',direct[:-1],'rg x file',None,'echo '+ADAPTER):
+            self.assertEqual(command(raw),raw)
+
+    def test_archive_adapter_single_status_and_raw_evidence(self):
+        from unittest.mock import patch
+        rows=[]
+        for i,inner in enumerate(('rg -n absent src','rg -n missing src ; false','rg wrong src'),1):
+            raw=shlex.join(['/bin/bash','-lc',shlex.join(['exec',ADAPTER,'-lc',inner])])
+            e=self.event(i,raw)
+            e['metadata']['item'].update(exitCode=2 if i==3 else 1,aggregatedOutput='')
+            rows.append(e)
+        ingest_records(self.db,rows)
+        saved=self.db.execute('SELECT metadata_json FROM prompts ORDER BY message_id').fetchall()
+        self.run_review(empty_search=True)
+        case=json.loads(self.report.read_text())['cases'][NATIVE+':n']
+        self.assertEqual(case['counts']['expected_empty_search'],1)
+        self.assertEqual(case['costs']['search']['ms'],9)
+        self.assertNotIn(ADAPTER,self.report.read_text())
+        self.assertNotIn('absent src',self.report.read_text())
+        self.assertEqual(self.run_review(empty_search=True)['reused'],1)
+        with patch('tools.process_review.NATIVE_RECIPE','next-projection'):
+            self.assertEqual(self.run_review(empty_search=True)['analyzed'],1)
+        self.assertEqual(saved,self.db.execute('SELECT metadata_json FROM prompts ORDER BY message_id').fetchall())
+
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
