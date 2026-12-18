@@ -23,9 +23,10 @@ def expected_empty_search(item):
     """Recognize only a recorded exit code 1 from an unambiguous single search."""
     if item.get('exitCode') != 1 or item.get('status') not in ('failed', 'completed'):
         return False
-    # Missing output is not evidence that output was empty.
+    # Exit 1 is documented as no match for these tools. A diagnostic
+    # contradicting that result is retained; null output is a known native form.
     output = item.get('aggregatedOutput')
-    if not isinstance(output, str) or output.strip():
+    if output is not None and (not isinstance(output, str) or output.strip()):
         return False
     command = item.get('command')
     if not isinstance(command, str) or not command or len(command) > 4096:
@@ -45,5 +46,5 @@ def expected_empty_search(item):
     # and user-defined preprocessors are excluded.
     allowed = {'-n', '-i', '-F', '-w', '-x', '-r', '-R', '-l', '-c', '-q',
                '--line-number', '--ignore-case', '--fixed-strings', '--word-regexp',
-               '--files-with-matches', '--count', '--'}
+               '--files-with-matches', '--count', '-g', '--glob', '--hidden', '--no-heading', '--'}
     return len(words) >= 2 and all(not w.startswith('-') or w in allowed for w in words[1:])

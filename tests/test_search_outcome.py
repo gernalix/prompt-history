@@ -13,7 +13,10 @@ class SearchOutcome(unittest.TestCase):
                         'find missing', 'rg ${VAR}', 'grep --silent foo', 'rg x >f'):
             self.assertFalse(expected_empty_search(self.item(command)), command)
 
+    def test_null_native_output_with_documented_exit_code(self):
+        self.assertTrue(expected_empty_search(self.item('rg -n -g file needle', aggregatedOutput=None)))
+
     def test_preserves_errors_and_missing_evidence(self):
         for changes in (dict(exitCode=2), dict(aggregatedOutput='permission denied'),
-                        dict(aggregatedOutput=None), dict(status='cancelled')):
+                        dict(aggregatedOutput=42), dict(status='cancelled')):
             self.assertFalse(expected_empty_search(self.item('rg x file', **changes)))
