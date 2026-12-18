@@ -20,6 +20,7 @@ from prompt_history.filesystem import private_directory
 from prompt_history.process import LEGACY, NATIVE, WEB, analyze
 from prompt_history.search import DEFAULT_DB, DEFAULT_THREADS
 from prompt_history.search_outcome import enabled, POLICY
+from prompt_history.recorded_outcomes import active
 from prompt_history.store import canonical_json
 
 DEFAULT_REPORT = Path.home() / '.local/state/prompt-history/process.json'
@@ -117,11 +118,11 @@ def publish(path, report):
             tmp.unlink(missing_ok=True)
 
 
-def refresh(db, origin, output, *, miner=discover, engine=None, limit=None, sample=None, batch=256, outcomes=None, empty_search=False):
+def refresh(db, origin, output, *, miner=discover, engine=None, limit=None, sample=None, batch=256, outcomes=None, empty_search=False, outcome_rules=()):
     engine = engine or version('pm4py')
     previous = json.loads(output.read_text()) if output.exists() else {}
     wanted, excluded = revisions(db, origin, [RECIPE, engine],
-                                 native_policy=POLICY if empty_search else None)
+                                 native_policy=("|".join(([POLICY] if empty_search else [])+sorted(outcome_rules)) or None))
     if sample:
         wanted = {k: v for k, v in wanted.items() if v[1] in sample.get(v[0] + ':' + v[2], ())}
     old = previous.get('cases', {})
@@ -133,7 +134,7 @@ def refresh(db, origin, output, *, miner=discover, engine=None, limit=None, samp
     changed = False
     for i, key in enumerate(dirty[:limit], 1):
         source, cid, client, digest = wanted[key]
-        cases[key] = dict(analyze(db, source, cid, client, miner, empty_search=True) if empty_search else analyze(db, source, cid, client, miner), digest=digest)
+        cases[key] = dict(analyze(db, source, cid, client, miner, empty_search=empty_search, outcome_rules=outcome_rules) if outcome_rules or empty_search else analyze(db, source, cid, client, miner), digest=digest)
         if i % batch == 0 and i < len(dirty):
             publish(output, dict(recipe=RECIPE, engine=engine, cases=cases, pending=len(wanted)-len(cases)))
             changed = True
@@ -144,7 +145,7 @@ def refresh(db, origin, output, *, miner=discover, engine=None, limit=None, samp
             FROM v_model_performance ORDER BY model,variant,reasoning""")] if not sample else []
     report = dict(recipe=RECIPE, engine=engine, cases=cases, excluded=excluded,
                   pending=len(wanted)-len(cases), summary=aggregate(cases), native_turns=outcomes, warehouse_models=models,
-                  empty_search_policy=empty_search)
+                  empty_search_policy=empty_search, outcome_rules=sorted(outcome_rules))
     if changed or report != previous:
         publish(output, report)
         changed = True
@@ -169,7 +170,7 @@ def main():
         db.execute('BEGIN')
         origin = origins(args.threads)
         result = refresh(db, origin, args.directory / DEFAULT_REPORT.name, limit=args.limit,
-                         outcomes=turn_outcomes(args.history, origin), empty_search=enabled())
+                         outcomes=turn_outcomes(args.history, origin), empty_search=enabled(), outcome_rules=active())
         publish(args.directory/'process-cost.json', dict(run=str(uuid4()),
                 at=datetime.now(timezone.utc).isoformat(), elapsed_seconds=time.monotonic()-start,
                 cpu_seconds=time.process_time()-cpu, peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss))

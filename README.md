@@ -449,3 +449,13 @@ identity invalidates old analysis checkpoints on activation or rollback.
 If the registry is missing or unreadable the baseline remains available.
 The hourly step also publishes its resource receipt for the next evaluation
 step to ingest into the existing registry.
+
+The autonomous evaluator may publish an additional outcome contract in
+`prompt_history/outcome_rules.json` through the existing Git writer. The
+manifest identifies eligible classifier versions. The existing evaluation
+registry remains authoritative for activation. Both the exact code digest
+and registered decision must match. Inactive service status is retained as a
+distinct observed state. A failed service or mutating service command is never
+reclassified by this contract. Negative process and executable discovery
+queries are also distinct observations. Only native checkpoints are revisited
+when the active set changes.

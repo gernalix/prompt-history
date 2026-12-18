@@ -7,6 +7,7 @@ import shlex
 
 from .search import VISIBLE
 from .search_outcome import expected_empty_search
+from .recorded_outcomes import classification
 
 NATIVE = 'codex-native-history'
 LEGACY = 'codex-session-bandit'
@@ -105,7 +106,7 @@ def rows(conn, source, cid):
                         (NATIVE, source, cid + ':', cid + ';', cid, NATIVE))
 
 
-def sequence(conn, source, cid, counts, observe, *, empty_search=False):
+def sequence(conn, source, cid, counts, observe, *, empty_search=False, outcome_rules=()):
     turns = defaultdict(list)
     for mid, role, created, text, raw, parent in rows(conn, source, cid):
         if not mid:
@@ -155,13 +156,20 @@ def sequence(conn, source, cid, counts, observe, *, empty_search=False):
         if state == 'error' and label == 'search' and empty_search and expected_empty_search(item):
             state = 'no_match'
             counts['expected_empty_search'] += 1
+        if state=='error' and kind=='commandExecution':
+            for rule in sorted(outcome_rules):
+                observed=classification(item,rule)
+                if observed:
+                    state=observed
+                    counts['observed_'+observed]+=1
+                    break
         error = failure_class(item) if state == 'error' else None
         turns[turn].append((ordinal, mid, label, state, identity, error,
                             elapsed(meta, item), meta.get('started_at_ms'), meta.get('completed_at_ms')))
     return turns
 
 
-def analyze(conn, source, cid, client, discover, *, empty_search=False):
+def analyze(conn, source, cid, client, discover, *, empty_search=False, outcome_rules=()):
     counts, signals, edges, examples = Counter(), Counter(), Counter(), {}
     costs, pairs = defaultdict(Counter), defaultdict(Counter)
 
@@ -169,7 +177,7 @@ def analyze(conn, source, cid, client, discover, *, empty_search=False):
         signals[key] += 1
         examples.setdefault(key, mid)
 
-    turns = sequence(conn, source, cid, counts, observe, empty_search=empty_search)
+    turns = sequence(conn, source, cid, counts, observe, empty_search=empty_search, outcome_rules=outcome_rules)
     if source != NATIVE:
         records = turns.get(None, [])
         counts['visible'] = len(records)
