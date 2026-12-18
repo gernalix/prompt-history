@@ -480,3 +480,25 @@ uses the original behavior. A changed program or engine refreshes native
 checkpoints. The original prediction pairs used for the prospective study
 remain independent of refined diagnostics. The integrated evaluator owns
 cost accounting, validation on independent examples and withdrawal.
+
+### Verification of follow-ups and publication warnings
+
+The existing hourly review can consume the categorical projection in
+`prompt_history/followup.py` from the downstream evaluator. It does not change
+the frozen process graph, turn outcomes or prediction examples. A successful
+operation from a different family alone is insufficient. Individual trials
+compare the first identical retry, including the original working directory
+for commands, in the same turn before another user request. Unknown times,
+overlap and conflicting known repositories cannot support a claim of recovery.
+The primary window includes eight subsequent operations. A separate longer
+observation can explain missing matches without changing that cutoff.
+
+The reviewed program in the existing manifest can only transition between
+numbered states on eight public symbols. Its only possible positive results
+distinguish an immediate or later retry and its first recorded outcome.
+The downstream evaluator verifies the engine, the program, the independent
+tests and the current support before using these distinctions to rank
+investigations. No state authorizes a command or certifies causation.
+A publication warning after new user input, an unsuccessful attempt, or
+an unconfirmed time order remains visible separately from a completed,
+ordered publication. A visible check still cannot certify a commit.
