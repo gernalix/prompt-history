@@ -6,6 +6,7 @@ import re
 import shlex
 
 from .search import VISIBLE
+from .search_outcome import expected_empty_search
 
 NATIVE = 'codex-native-history'
 LEGACY = 'codex-session-bandit'
@@ -104,7 +105,7 @@ def rows(conn, source, cid):
                         (NATIVE, source, cid + ':', cid + ';', cid, NATIVE))
 
 
-def sequence(conn, source, cid, counts, observe):
+def sequence(conn, source, cid, counts, observe, *, empty_search=False):
     turns = defaultdict(list)
     for mid, role, created, text, raw, parent in rows(conn, source, cid):
         if not mid:
@@ -151,13 +152,16 @@ def sequence(conn, source, cid, counts, observe):
             state = 'unknown'
         cmd = item.get('command') if kind == 'commandExecution' else None
         identity = hashlib.sha256(json.dumps([cmd, item.get('cwd')]).encode()).digest() if cmd else None
+        if state == 'error' and label == 'search' and empty_search and expected_empty_search(item):
+            state = 'no_match'
+            counts['expected_empty_search'] += 1
         error = failure_class(item) if state == 'error' else None
         turns[turn].append((ordinal, mid, label, state, identity, error,
                             elapsed(meta, item), meta.get('started_at_ms'), meta.get('completed_at_ms')))
     return turns
 
 
-def analyze(conn, source, cid, client, discover):
+def analyze(conn, source, cid, client, discover, *, empty_search=False):
     counts, signals, edges, examples = Counter(), Counter(), Counter(), {}
     costs, pairs = defaultdict(Counter), defaultdict(Counter)
 
@@ -165,7 +169,7 @@ def analyze(conn, source, cid, client, discover):
         signals[key] += 1
         examples.setdefault(key, mid)
 
-    turns = sequence(conn, source, cid, counts, observe)
+    turns = sequence(conn, source, cid, counts, observe, empty_search=empty_search)
     if source != NATIVE:
         records = turns.get(None, [])
         counts['visible'] = len(records)

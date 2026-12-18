@@ -437,3 +437,16 @@ lock for a deterministic sample of up to 48 per client. Baseline reads visible
 rows and decodes native metadata. Both analysis passes include revision checks
 over the index. RSS is the running process high-water mark. No chat identifiers
 or contents are printed.
+
+### Continuous improvement policy
+
+MegaVault's existing evaluation registry owns the reviewed opportunity and the
+activation decision. The hourly reader consults it read-only. For the
+`empty-search-v1` recipe an accepted, standalone rg/grep exit 1 with observed
+empty output becomes `search.no_match`, rather than a failure. Compound
+shell commands, missing output, real error codes and ambiguous flags retain
+the original classification. This affects derived analytics only. The recipe
+identity invalidates old analysis checkpoints on activation or rollback.
+If the registry is missing or unreadable the baseline remains available.
+The hourly step also publishes its resource receipt for the next evaluation
+step to ingest into the existing registry.
