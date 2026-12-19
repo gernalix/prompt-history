@@ -24,9 +24,13 @@ architecture:
     and Codex activity dashboard through its source-defined service. The ChatGPT adapter can
     read the compressed Web archive format, while the benchmark rejects incomplete semantic
     fixtures. Persistent calendar timers schedule sync every quarter hour and transcript
-    refresh at minute seven of each hour.
+    refresh at minute seven of each hour. The hourly transcript unit also runs
+    tools/process_review.py for private, incremental process observations.
+    Versioned outcome and review programs only classify recorded evidence and
+    remain subject to digest-bound MegaVault activation.
   entrypoints:
   - prompt_history/cli.py
+  - tools/process_review.py
   important_paths:
   - prompt_history
   - schema/prompt_evidence.sql
@@ -43,6 +47,8 @@ architecture:
 dependencies:
 - name: Python standard library and system SQLite
   purpose: Offline policy, data and fixture verification.
+- name: PM4Py (pinned in tools/process-requirements.txt)
+  purpose: Optional hourly local process mining; synthetic fixture tests remain independent.
 - name: Bubblewrap
   purpose: Read-only source with private temporary home/runtime/data, isolated processes
     and network.
@@ -234,7 +240,7 @@ references:
   c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
     writes or dispatcher use.
 freshness:
-  reviewed_commit: f2be8f67502f5709e9ad44085fe56b91c4056008
+  reviewed_commit: 975d08eff88f38ec2769edb6fac2b278f904486f
   watch_paths:
   - prompt_history
   - schema
