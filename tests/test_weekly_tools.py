@@ -5,7 +5,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import closing, redirect_stdout, redirect_stderr
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -43,9 +43,9 @@ class UsageTest(unittest.TestCase):
         self.argv = ["usage-delta", "--after", "2020-01-01", "--closed-only",
                      "--exports", str(self.root/"exports"), "--threads", str(self.threads),
                      "--codex-home", str(self.root), "--db", str(self.db), "--state", str(self.state)]
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("CREATE TABLE executions(source, source_key, ended_at)")
-        with sqlite3.connect(self.threads) as db:
+        with closing(sqlite3.connect(self.threads)) as db, db:
             db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path, thread_source)")
 
     def add(self, i, value=2000, status="completed", model="model", session="one",
@@ -63,7 +63,7 @@ class UsageTest(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(data))
         if indexed:
-            with sqlite3.connect(self.db) as db:
+            with closing(sqlite3.connect(self.db)) as db, db:
                 db.execute("INSERT INTO executions VALUES('codex-usage',?,?)",
                            (record["cycle_id"], record["timestamp_end_utc"]))
         return p
@@ -73,14 +73,16 @@ class UsageTest(unittest.TestCase):
         p.parent.mkdir(exist_ok=True)
         source = "guardian_review" if parent else "user"
         if not p.exists():
-            with sqlite3.connect(self.threads) as db:
+            with closing(sqlite3.connect(self.threads)) as db, db:
                 db.execute("INSERT INTO threads VALUES(?,?,?)", (sid, str(p), source))
             p.write_text(json.dumps({"type": "session_meta", "payload": {
                 "id": sid, "parent_thread_id": parent, "thread_source": source}})+"\n")
         end = BASE + timedelta(seconds=60*i+late)
-        with p.open("a") as fp:
-            fp.write(json.dumps({"type": "event_msg", "timestamp": end.isoformat(),
-                                 "payload": {"type": kind, "turn_id": f"turn-{i}"}})+"\n")
+        with closing(sqlite3.connect(self.root/"thread_history_1.sqlite")) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS thread_turns(thread_id,turn_id,status,completed_at,final_agent_item_id)")
+            db.execute("INSERT INTO thread_turns VALUES(?,?,?,?,?)",
+                       (sid, f"turn-{i}", "completed" if kind == "task_complete" else "aborted",
+                        end.timestamp(), "output"))
         return p
 
     def check(self, *args, status=0):
@@ -95,7 +97,8 @@ class UsageTest(unittest.TestCase):
         self.assertTrue(base["primed"])
         self.assertEqual(base["new"], 0)
         self.assertEqual(self.state.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.check()["reused"], 12)
+        replay = self.check()
+        self.assertEqual((replay["reused"], replay["cursor_updates"]), (12, 0))
         metric = self.add(13, 80000, indexed=False)
         new = self.check("--check-sources", "--explain-baseline")
         self.assertEqual(new["sources"]["only_local"], 1)

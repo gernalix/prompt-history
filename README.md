@@ -134,6 +134,8 @@ Every ingested source row is deduplicated through `(source, source_key, payload_
 
 ## Fedora runtime
 
+[Local cycle reconciliation, coverage by date and clarification previews](docs/LOCAL_OBSERVATIONS.md) use the local exports and private read-only inputs.
+
 The derived database is installed at `~/.local/share/prompt-history/prompt_history.sqlite`.
 Versioned units live under `systemd/` and split cheap/frequent work from expensive
 transcript normalization:

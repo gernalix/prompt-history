@@ -18,7 +18,7 @@ from .filesystem import ensure_private_database, file_stamp, member_stamp, open_
 from .observations import boundary, command, instant, readonly, utc
 from .search import DEFAULT_DB, DEFAULT_THREADS
 
-VERSION = 1
+VERSION = 2
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\Z")
 MIN_SAMPLES = 10
 MIN_EXCESS = 20_000
@@ -91,7 +91,8 @@ def summarize(row, data):
     return dict(session=session, turn=turn, status=status if status in PENDING | CLOSED else "excluded",
                 start=utc(start), end=utc(end), model=identifier(data.get("model")),
                 effort=identifier(data.get("reasoning_effort") or "unspecified"),
-                uncached=raw-cached, tools=tools, output=out, duration=round(duration, 3))
+                uncached=raw-cached, input_tokens=raw, cached_tokens=cached,
+                tools=tools, output=out, duration=round(duration, 3))
 
 
 def read_cycle(root, row, cache):
@@ -110,133 +111,71 @@ def read_cycle(root, row, cache):
     return summarize(row, data), marker, False
 
 
-def terminal_events(base, path, wanted, session, group):
-    """Match only native terminal event envelopes. No message bodies are retained."""
-    result = {}
-    with open_member(base, path) as fh:
-        header = json.loads(fh.readline(4 * 1024 * 1024))
-        payload = header.get("payload", {})
-        if header.get("type") != "session_meta" or payload.get("id") != session:
-            raise ValueError("wrong rollout")
-        if group[1] and (payload.get("parent_thread_id") != group[0]
-                         or payload.get("thread_source") != "guardian_review"):
-            raise ValueError("wrong review owner")
-        for line in fh:
-            if not line.endswith(b"\n") or not (b'"task_complete"' in line or b'"turn_aborted"' in line):
-                continue
-            obj = json.loads(line)
-            if not isinstance(obj, dict) or obj.get("type") != "event_msg":
-                continue
-            ev = obj.get("payload")
-            if not isinstance(ev, dict) or ev.get("type") not in {"task_complete", "turn_aborted"}:
-                continue
-            turn = ev.get("turn_id")
-            if turn in wanted:
-                stamp = instant(obj.get("timestamp"))
-                result[turn] = (ev["type"], stamp)
-    return result
-
-
-def locations(db, sessions, codex_home, reviews):
-    """Use native session identity, never just a matching time or a copied parent message."""
-    roots = (codex_home / "sessions", codex_home / "archived_sessions")
+def review_owners(db, home, first, sessions):
+    """Guardian rollouts carry their owner in session_meta, not the spawn edges."""
+    cols = {r[1] for r in db.execute("PRAGMA table_xinfo(threads)")}
     sources = defaultdict(list)
-
-    def locate(name):
-        p = Path(name)
-        base = next((r for r in roots if p.is_relative_to(r)), None)
-        if base is None or p.suffix != ".jsonl":
-            raise ValueError("untrusted rollout")
-        return base, p
-
-    for session in sessions:
-        row = db.execute("SELECT rollout_path FROM threads WHERE id=?", (session,)).fetchone()
-        if row and row[0]:
-            try:
-                base, path = locate(row[0])
-                sources[session, False].append((base, path, session))
-            except ValueError:
+    if not {"thread_source", "rollout_path"} <= cols:
+        return sources
+    query = "SELECT id,rollout_path FROM threads WHERE thread_source='guardian_review'"
+    if "updated_at" in cols:
+        query += " AND updated_at>=?"
+    for sid, filename in db.execute(query, (first,) if "?" in query else ()):
+        try:
+            path = Path(filename)
+            base = next((p for p in (home/"sessions", home/"archived_sessions")
+                         if path.is_relative_to(p)), None)
+            if not base or path.suffix != ".jsonl":
                 continue
-    if reviews:
-        cols = {r[1] for r in db.execute("PRAGMA table_xinfo(threads)")}
-        if "thread_source" not in cols:
-            return sources
-        first = int(min(instant(c["start"]).timestamp() for c in reviews)) - 60
-        query = "SELECT id,rollout_path FROM threads WHERE thread_source='guardian_review'"
-        if "updated_at" in cols:
-            query += " AND updated_at>=?"
-        for sid, filename in db.execute(query, (first,) if "?" in query else ()):
-            try:
-                base, path = locate(filename)
-                with open_member(base, path) as fh:
-                    meta = json.loads(fh.readline(4 * 1024 * 1024))
-                payload = meta.get("payload", {})
-                owner = payload.get("parent_thread_id")
-                if (meta.get("type") == "session_meta" and payload.get("id") == sid
-                        and payload.get("thread_source") == "guardian_review" and owner in sessions):
-                    sources[owner, True].append((base, path, sid))
-            except (OSError, ValueError, TypeError, AttributeError):
-                continue
+            with open_member(base, path) as fh:
+                meta = json.loads(fh.readline(4 * 1024 * 1024))
+            payload = meta.get("payload", {})
+            owner = payload.get("parent_thread_id")
+            if (meta.get("type") == "session_meta" and payload.get("id") == sid
+                    and payload.get("thread_source") == "guardian_review" and owner in sessions):
+                sources[owner].append(sid)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
     return sources
 
 
-def confirm(records, prior, threads, codex_home):
-    groups = defaultdict(list)
-    for cid, item in records.items():
+def confirm(records, threads, codex_home, history):
+    unresolved = []
+    for item in records.values():
         item["proof"] = "unverified"
         if item["status"] in CLOSED:
             item["proof"] = "publisher"
         elif item["status"] not in PENDING:
             item["proof"] = "excluded"
         elif item["turn"]:
-            groups[item["session"], item["model"] == "codex-auto-review"].append(cid)
-    if not groups or not threads.is_file():
+            unresolved.append(item)
+    if not unresolved or not history.is_file():
         return
-    with readonly(threads) as db:
-        sources = locations(db, {s for s, _ in groups}, codex_home,
-                            [records[k] for (_, rev), ids in groups.items() if rev for k in ids])
-    for key, ids in groups.items():
-        paths = sorted(sources[key])
-        if not paths:
-            continue
-        try:
-            def fingerprint():
-                return digest([(sid, member_stamp(base, p)) for base, p, sid in paths])
-            revision = fingerprint()
-            pending = []
-            for cid in ids:
-                item, cache = records[cid], prior.get(cid)
-                if cache and cache["revision"] == digest_fields(item) and cache["native"] == revision:
-                    item["proof"] = cache["proof"]
-                else:
-                    pending.append(cid)
-                item["native"] = revision
-            if not pending:
+    reviews = [c for c in unresolved if c["model"] == "codex-auto-review"]
+    owners = defaultdict(list)
+    if reviews and threads.is_file():
+        first = int(min(instant(c["start"]).timestamp() for c in reviews)) - 60
+        with readonly(threads) as db:
+            owners = review_owners(db, codex_home, first, {c["session"] for c in reviews})
+    # Two indexed keys, no transcript or private model output in the result.
+    with readonly(history) as db:
+        for c in unresolved:
+            candidates = owners[c["session"]] if c["model"] == "codex-auto-review" else [c["session"]]
+            rows = [r for sid in candidates for r in db.execute(
+                "SELECT status, completed_at, final_agent_item_id IS NOT NULL AS final "
+                "FROM thread_turns WHERE thread_id=? AND turn_id=?", (sid, c["turn"]))]
+            if len(rows) != 1:
                 continue
-            events = {}
-            wanted = {records[c]["turn"] for c in pending}
-            for base, path, sid in paths:
-                found = terminal_events(base, path, wanted, sid, key)
-                if set(events) & set(found):
-                    raise ValueError("ambiguous turn")
-                events.update(found)
-            if revision != fingerprint():
-                raise ValueError("changing rollout")
-            for cid in pending:
-                c = records[cid]
-                event = events.get(c["turn"])
-                if event and event[0] == "task_complete" and abs(
-                        (event[1] - instant(c["end"])).total_seconds()) < 2:
-                    c["proof"] = "native"
-                elif event and event[0] == "turn_aborted":
-                    c["proof"] = "excluded"
-        except (OSError, ValueError, TypeError, AttributeError):
-            for cid in ids:
-                records[cid].update(proof="unverified", native=None)
+            ev = rows[0]
+            if ev["status"] in {"aborted", "interrupted", "failed"}:
+                c["proof"] = "excluded"
+            elif (ev["status"] == "completed" and ev["final"] and ev["completed_at"] is not None
+                  and abs(ev["completed_at"] - instant(c["end"]).timestamp()) < 2):
+                c["proof"] = "native"
 
 
 def digest_fields(item):
-    return digest({k: v for k, v in item.items() if k not in {"proof", "native"}})
+    return digest({k: v for k, v in item.items() if k != "proof"})
 
 
 def cohort(c):
@@ -314,7 +253,9 @@ def score(records, prior, args, start, end, prime):
             local_stats = baseline(same[key, session], target)
             entry = dict(cycle_id=cid, end=data["end"], uncached=target, model=key[0],
                          effort=key[1], tools=key[2], output=key[3], duration=key[4],
-                         comparable=global_stats, same_chat=local_stats)
+                         input_tokens=data["input_tokens"], cached_tokens=data["cached_tokens"],
+                         output_tokens=data["output"], seconds=data["duration"], calls=data["tools"],
+                         proof=data["proof"], comparable=global_stats, same_chat=local_stats)
             # Do not repeat an alert after late edits, out-of-order imports or a replay.
             if (is_new and not prime and not (prev and prev["seen"])
                     and global_stats["decision"] == "candidate"):
@@ -348,13 +289,16 @@ def analyze(args, cache):
         reused += hit
         records[key] = data
     threads = Path(args.threads).expanduser()
-    confirm(records, prior, threads, Path(args.codex_home).expanduser())
+    home = Path(args.codex_home).expanduser()
+    history = Path(args.history).expanduser() if args.history else home/"thread_history_1.sqlite"
+    confirm(records, threads, home, history)
     if member_stamp(root, root/"index"/"prompts.jsonl") != before:
         raise ValueError("source changed")
     missing = set(prior) - set(archive)
     prime = args.bootstrap or not prior
     result = score(records, prior, args, start, end, prime)
     result.update(after=utc(start), before=utc(end), reused=reused, scanned=len(records),
+                  baseline_start=min((r['end'] for r in records.values()), default=None),
                   source_removed=len(missing), undated=sum(not x.get("timestamp_end_utc")
                                                         for x in archive.values()))
     if args.check_sources:
@@ -363,14 +307,18 @@ def analyze(args, cache):
         result.update(status="PARTIAL", alerts=[], advanced=False)
         return result
     result["advanced"] = not args.dry_run
+    result["cursor_updates"] = 0
     if not args.dry_run:
         for cid, d in records.items():
             previous = prior.get(cid)
-            summary = {k: v for k, v in d.items() if k not in {"proof", "native"}}
+            if previous and previous["marker"] == markers[cid] and previous["proof"] == d["proof"]:
+                continue
+            result["cursor_updates"] += 1
+            summary = {k: v for k, v in d.items() if k != "proof"}
             observed = bool(previous and previous["seen"]) or d["proof"] in {"native", "publisher"}
-            cache.execute("INSERT OR REPLACE INTO observed VALUES(?,?,?,?,?,?,?)",
+            cache.execute("INSERT OR REPLACE INTO observed VALUES(?,?,?,?,?,?)",
                           (cid, markers[cid], digest_fields(d), json.dumps(summary, sort_keys=True),
-                           d["proof"], d.get("native"), int(observed)))
+                           d["proof"], int(observed)))
     return result
 
 
@@ -398,7 +346,7 @@ def run(args):
         db.execute("PRAGMA application_id=0x50484431")
         db.execute("""CREATE TABLE IF NOT EXISTS observed (
             cycle TEXT PRIMARY KEY, marker TEXT NOT NULL, revision TEXT NOT NULL,
-            summary TEXT NOT NULL, proof TEXT NOT NULL, native TEXT, seen INTEGER NOT NULL)""")
+            summary TEXT NOT NULL, proof TEXT NOT NULL, seen INTEGER NOT NULL)""")
         return analyze(args, db)
 
 
@@ -406,6 +354,7 @@ def register(sub):
     p = sub.add_parser("usage-delta", help="Compare closed local cycles with previous observations")
     p.add_argument("--db", default=DEFAULT_DB)
     p.add_argument("--threads", default=DEFAULT_THREADS)
+    p.add_argument("--history", help="Native thread history SQLite database")
     p.add_argument("--codex-home", default="~/.codex")
     p.add_argument("--exports", default="~/.local/share/codex-usage/exports")
     state = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state"))
