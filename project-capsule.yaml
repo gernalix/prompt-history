@@ -242,6 +242,7 @@ references:
 freshness:
   reviewed_commit: 975d08eff88f38ec2769edb6fac2b278f904486f
   watch_paths:
+  - .github/workflows
   - prompt_history
   - schema
   - queries
@@ -275,6 +276,7 @@ change_verification:
   - extension/*
   - schema/*
   - tests/*
+  - .github/workflows/**
   - tools/*
   - systemd/*
   - contrib/*
