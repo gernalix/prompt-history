@@ -421,6 +421,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--db", required=True)
     p.set_defaults(func=cmd_blockers)
 
+    from . import clarification, usage_delta
+    usage_delta.register(sub)
+    clarification.register(sub)
     return parser
 
 
