@@ -4,13 +4,18 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from prompt_history.adapters import ingest_session_bandit_export
 from prompt_history.store import init_db
 from tools.ingest_transcripts import refresh
 
 
-@unittest.skipUnless(shutil.which("node"), "Node required by the transcript producer")
+TEST_NODE = shutil.which("node")
+
+
+@unittest.skipUnless(TEST_NODE, "Node required by the transcript producer")
+@patch("tools.ingest_transcripts.NODE", TEST_NODE)
 class IncrementalTranscriptTests(unittest.TestCase):
     def test_replay_preserves_duplicate_session_order_and_skips_stable_sources(self):
         with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(":memory:") as db:

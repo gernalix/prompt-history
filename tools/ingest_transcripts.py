@@ -14,13 +14,14 @@ from prompt_history.incremental import atomic, put, stamp
 from prompt_history.store import connect, init_db
 
 BRIDGE = Path(__file__).with_name("session_bandit_dump.mjs")
+NODE = "/usr/bin/node"
 
 
 def refresh(conn, core: Path, root: Path) -> dict:
     if not root.is_dir():
         raise ValueError("Session directory is unavailable")
     core, root = core.resolve(strict=True), root.resolve(strict=True)
-    command = ["/usr/bin/node", str(BRIDGE), str(core), str(root)]
+    command = [NODE, str(BRIDGE), str(core), str(root)]
     with core.open("rb") as handle:
         adapter = hashlib.file_digest(handle, "sha256").hexdigest()
     prefix = f"v1:session-bandit:{adapter}:"
