@@ -140,6 +140,24 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(probe["comparisons"][0]["comparable"]["n"], 12)
         self.assertEqual(self.check()["new"], 1)
 
+    def test_late_backfill_and_late_confirmation_do_not_alert_on_history(self):
+        for i in range(1, 13):
+            self.add(i)
+        self.add(15, value=90000, status="UNKNOWN")
+        self.check()
+        self.native("one", 15)
+        self.add(14, value=80000)
+        self.add(16, value=70000, status="UNKNOWN")
+        replay = self.check()
+        self.assertEqual((replay["backfilled"], replay["alerts"]), (1, []))
+        self.native("one", 16)
+        self.assertEqual([x["cycle_id"] for x in self.check()["alerts"]], ["unit-16"])
+
+    def test_first_corrupt_snapshot_recovers(self):
+        self.check(status=3)
+        self.add(1)
+        self.assertTrue(self.check()["primed"])
+
     def test_cohorts_and_simultaneous_records(self):
         for i in range(1, 13):
             self.add(i, session="other" if i <= 5 else "one")

@@ -17,7 +17,10 @@ snapshots for historical rebuilds. A missing source is not an empty source.
 The first live call seeds a private SQLite cursor under the user's XDG state
 directory. It does not notify. A normal call returns new and revised counts,
 confirmation evidence and a list of candidates. A replay has zero new alerts.
-A corrected cycle is marked separately. The command never sends a message.
+A corrected cycle is marked separately. A newly imported historical ID at
+or before the previous latest end time does not trigger an alert. Pending IDs
+present during seeding stay silent on confirmation. Later pending IDs can
+qualify when confirmed. The command never sends a message.
 Use --dry-run to leave the cursor unchanged, --check-sources to compare IDs in
 both directions and --explain-cycle ID for a specific historical comparison.
 --before and --explain-cycle imply a dry run. The default reporting window is

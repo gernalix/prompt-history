@@ -220,7 +220,8 @@ def check_sources(db_path, records, start, end):
 
 def score(records, prior, args, start, end, prime):
     history, same = defaultdict(list), defaultdict(list)
-    result = dict(status="OK", primed=prime, new=0, corrected=0, confirmed=0,
+    watermark = max((instant(json.loads(r["summary"])["end"]) for r in prior.values()), default=None)
+    result = dict(status="OK", primed=prime, new=0, corrected=0, confirmed=0, backfilled=0,
                   pending=0, excluded=0, alerts=[], comparisons=[])
     valid = {"publisher", "native"}
     # A same-second completion is never used as history for another.
@@ -257,7 +258,11 @@ def score(records, prior, args, start, end, prime):
                          output_tokens=data["output"], seconds=data["duration"], calls=data["tools"],
                          proof=data["proof"], comparable=global_stats, same_chat=local_stats)
             # Do not repeat an alert after late edits, out-of-order imports or a replay.
-            if (is_new and not prime and not (prev and prev["seen"])
+            historic = prev is None and watermark is not None and when <= watermark
+            if historic and not prime:
+                result["backfilled"] += 1
+            if (is_new and not prime and not historic and not (prev and prev["seen"])
+                    and not args.before and not args.explain_cycle
                     and global_stats["decision"] == "candidate"):
                 result["alerts"].append(entry)
             if explain or (args.explain_baseline and len(result["comparisons"]) < args.limit):
@@ -315,7 +320,7 @@ def analyze(args, cache):
                 continue
             result["cursor_updates"] += 1
             summary = {k: v for k, v in d.items() if k != "proof"}
-            observed = bool(previous and previous["seen"]) or d["proof"] in {"native", "publisher"}
+            observed = prime or bool(previous and previous["seen"]) or d["proof"] in {"native", "publisher"}
             cache.execute("INSERT OR REPLACE INTO observed VALUES(?,?,?,?,?,?)",
                           (cid, markers[cid], digest_fields(d), json.dumps(summary, sort_keys=True),
                            d["proof"], int(observed)))
@@ -347,6 +352,9 @@ def run(args):
         db.execute("""CREATE TABLE IF NOT EXISTS observed (
             cycle TEXT PRIMARY KEY, marker TEXT NOT NULL, revision TEXT NOT NULL,
             summary TEXT NOT NULL, proof TEXT NOT NULL, seen INTEGER NOT NULL)""")
+        # A failed first read leaves a valid, empty cursor that can be retried.
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
         return analyze(args, db)
 
 
