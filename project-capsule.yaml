@@ -28,10 +28,14 @@ architecture:
     tools/process_review.py for private, incremental process observations.
     Versioned outcome and review programs only classify recorded evidence and
     remain subject to digest-bound MegaVault activation.
+    Local CLI commands reconcile completed usage cycles, prepare short clarification
+    previews and report window coverage. The sync service reads local usage exports.
   entrypoints:
   - prompt_history/cli.py
   - tools/process_review.py
   important_paths:
+  - docs/LOCAL_OBSERVATIONS.md
+  - systemd/prompt-history-sync.service
   - prompt_history
   - schema/prompt_evidence.sql
   - queries
@@ -240,7 +244,7 @@ references:
   c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
     writes or dispatcher use.
 freshness:
-  reviewed_commit: 0260011efb716bc3023f098c25d01aed8adf206a
+  reviewed_commit: c89381974dfe53d774001d1a3cb15d2eb9ea613c
   watch_paths:
   - .github/workflows
   - prompt_history
