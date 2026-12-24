@@ -24,8 +24,8 @@ architecture:
     and Codex activity dashboard through its source-defined service. The ChatGPT adapter can
     read the compressed Web archive format, while the benchmark rejects incomplete semantic
     fixtures. Persistent calendar timers schedule sync every quarter hour and transcript
-    refresh at minute seven of each hour. The hourly transcript unit also runs
-    tools/process_review.py for private, incremental process observations.
+    refresh at minute seven of each hour. A separate persistent daily timer runs
+    tools/process_review.py and the downstream conversation review at 04:35 local time.
     Versioned outcome and review programs only classify recorded evidence and
     remain subject to digest-bound MegaVault activation.
     Local CLI commands reconcile completed usage cycles, prepare short clarification
@@ -48,11 +48,13 @@ architecture:
   - systemd/prompt-history-dashboard.service
   - systemd/prompt-history-sync.timer
   - systemd/prompt-history-transcripts.timer
+  - systemd/prompt-history-review.service
+  - systemd/prompt-history-review.timer
 dependencies:
 - name: Python standard library and system SQLite
   purpose: Offline policy, data and fixture verification.
 - name: PM4Py (pinned in tools/process-requirements.txt)
-  purpose: Optional hourly local process mining; synthetic fixture tests remain independent.
+  purpose: Optional daily local process mining; synthetic fixture tests remain independent.
 - name: Bubblewrap
   purpose: Read-only source with private temporary home/runtime/data, isolated processes
     and network.
@@ -71,10 +73,12 @@ runtime:
   services:
   - prompt-history-sync.service
   - prompt-history-transcripts.service
+  - prompt-history-review.service
   - prompt-history-dashboard.service (private activity dashboard source definition)
   timers:
   - prompt-history-sync.timer
   - prompt-history-transcripts.timer
+  - prompt-history-review.timer
   containers: []
 devices: []
 commands:

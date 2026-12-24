@@ -1,0 +1,17 @@
+[Unit]
+Description=Daily local process and conversation review for prompt history
+After=prompt-history-transcripts.service
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=%h/projects/prompt-history
+CPUWeight=20
+CPUQuota=85%
+CPUQuotaPeriodSec=20ms
+MemoryHigh=2560M
+MemoryMax=4G
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStartPre=/usr/bin/mkdir -p %h/.local/state/prompt-history
+ExecStart=/usr/bin/flock -w 120 %h/.local/state/prompt-history/sync.lock /usr/bin/nice -n 10 /usr/bin/python3 -B -m tools.process_review --limit 512
+ExecStart=/usr/bin/nice -n 10 /usr/bin/python3 -B %h/MegaVault/tools/skill_evaluation/conversation_review.py

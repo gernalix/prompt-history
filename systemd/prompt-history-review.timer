@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily local process and conversation review for prompt history
+
+[Timer]
+OnCalendar=*-*-* 04:35:00
+Persistent=true
+Unit=prompt-history-review.service
+
+[Install]
+WantedBy=timers.target

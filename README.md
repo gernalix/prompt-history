@@ -156,8 +156,10 @@ transcript normalization:
   read item updates from Codex's committed rollout position. A database replacement
   or schema change resets the checkpoints. Conversations without usable position
   metadata are read in full. Checkpoints and imported records commit together.
-- Both services share one local `flock` so they cannot write the derived SQLite
+- The two import services share one local `flock` so they cannot write the derived SQLite
   database concurrently.
+- `prompt-history-review.timer` runs the two optional analyses at 04:35 local time
+  each day. A missed run catches up once when the user manager starts.
 
 Passing the parent ChatGPT directory is intentional: the adapter discovers one or more
 normalized exporter archives and deduplicates them by canonical source keys. A rebuild
@@ -385,9 +387,9 @@ gaps; this dashboard does not establish archive completeness.
 
 ## Local process review
 
-Use the installed Fedora checkout. The hourly transcript unit runs the two
-optional post-steps after the original ingesters. An ingestion PASS alone does
-not attest either report. The miner is local. The downstream MegaVault review
+Use the installed Fedora checkout. The daily review service runs the two
+analyses in order, independently of the hourly transcript import. A failed
+first step stops the review before it can compare stale observations. The miner is local. The downstream MegaVault review
 can use isolated Codex for synthetic challenges under its own quota limits.
 The first command takes the same writer lock as sync, even though its connection
 is read-only. The second runs outside that lock.
@@ -404,8 +406,14 @@ With the existing system dependencies present, use
 `python3 -m pip install --user --only-binary=:all: --require-hashes -r tools/process-requirements.txt`.
 The downstream [review procedure](https://github.com/gernalix/MegaVault/blob/master/tools/skill_evaluation/README.md#analisi-delle-conversazioni)
 owns comparison with existing instructions and the experimental warning policy.
-For rollback restore the prior transcript unit without the two optional post-steps
-and run `systemctl --user daemon-reload`. Keep historical evidence.
+Install the updated transcript service and both review units under
+`~/.config/systemd/user/`. Check that the transcript service is idle and preserve
+the previous unit. Run `systemctl --user daemon-reload` and
+`systemctl --user enable --now prompt-history-review.timer`. Check the next run
+with `systemctl --user list-timers prompt-history-review.timer`.
+For rollback disable the review timer with `--now`, wait for any active review
+to finish, restore the previous transcript service and reload the user manager.
+Keep historical evidence.
 
 The private 0600 file `~/.local/state/prompt-history/process.json` contains
 per-conversation statistics, current digests and evidence locators. A native
@@ -438,7 +446,7 @@ native digests. The process-v2 interchange format remains stable.
 Source heads invalidate the affected conversation, including corrections and
 reversions. The scan also checks pre-checkpoint Bandit identities. Bump RECIPE
 when classification changes. Atomic batches checkpoint progress. If pending is
-positive, repeat the same command or let the next hourly invocation continue.
+positive, repeat the same command or let the next daily invocation continue.
 The evaluator defers until complete. A rebuild requires only a fresh private
 output directory. No source modification is needed. Verify JSON counters,
 freshness of the source and journal results separately. An unchanged run leaves
@@ -451,13 +459,13 @@ or contents are printed.
 ### Continuous improvement policy
 
 MegaVault's existing evaluation registry owns the reviewed opportunity and the
-activation decision. The hourly reader consults it read-only. For the
+activation decision. The daily reader consults it read-only. For the
 `empty-search-v1` recipe an accepted, standalone rg/grep exit 1 with empty or absent output becomes `search.no_match`, rather than a failure. Compound
 shell commands, contradictory diagnostics, real error codes and ambiguous flags retain
 the original classification. This affects derived analytics only. The recipe
 identity invalidates old analysis checkpoints on activation or rollback.
 If the registry is missing or unreadable the baseline remains available.
-The hourly step also publishes its resource receipt for the next evaluation
+The daily step also publishes its resource receipt for the next evaluation
 step to ingest into the existing registry.
 
 The autonomous evaluator may publish an additional outcome contract in
@@ -492,7 +500,7 @@ cost accounting, validation on independent examples and withdrawal.
 
 ### Verification of follow-ups and publication warnings
 
-The existing hourly review can consume the categorical projection in
+The daily review can consume the categorical projection in
 `prompt_history/followup.py` from the downstream evaluator. It does not change
 the frozen process graph, turn outcomes or prediction examples. A successful
 operation from a different family alone is insufficient. Individual trials
