@@ -10,7 +10,7 @@ scope:
   - No network ingestion or canonical source mutations are authorized by capsule verification.
   - Historical Pn/C2 data are archive inputs only; do not activate lifecycle dispatchers.
 repository:
-  canonical_workdir: /home/daniele/projects/prompt-history
+  canonical_workdir: ~/projects/prompt-history
   branch_policy: Use isolated task worktrees and the installed single writer; protect
     the current primary branch and preserve all valid work.
 architecture:
@@ -26,6 +26,9 @@ architecture:
     fixtures. Persistent calendar timers schedule sync every quarter hour and transcript
     refresh at minute seven of each hour. A separate persistent daily timer runs
     tools/process_review.py and the downstream conversation review at 04:35 local time.
+    The first step takes the import lock. A failure stops the service before
+    the second step can read stale results. The hourly transcript import runs
+    independently of both analyses.
     Versioned outcome and review programs only classify recorded evidence and
     remain subject to digest-bound MegaVault activation.
     Local CLI commands reconcile completed usage cycles, prepare short clarification
@@ -47,6 +50,7 @@ architecture:
   - prompt_history/activity_server.py
   - systemd/prompt-history-dashboard.service
   - systemd/prompt-history-sync.timer
+  - systemd/prompt-history-transcripts.service
   - systemd/prompt-history-transcripts.timer
   - systemd/prompt-history-review.service
   - systemd/prompt-history-review.timer
@@ -207,22 +211,10 @@ commands:
       are not capsule hooks.
   verify:
     fast:
-      argv:
-      - python3
-      - /home/daniele/projects/codex-roadmap/tools/project_capsule.py
-      - --repo
-      - .
-      - --mode
-      - FAST
+      argv: [bash, -ec, 'exec python3 -B "$HOME/.local/share/codex-roadmap/source/tools/project_capsule.py" --repo . --mode FAST']
       cwd: .
     full:
-      argv:
-      - python3
-      - /home/daniele/projects/codex-roadmap/tools/project_capsule.py
-      - --repo
-      - .
-      - --mode
-      - FULL
+      argv: [bash, -ec, 'exec python3 -B "$HOME/.local/share/codex-roadmap/source/tools/project_capsule.py" --repo . --mode FULL']
       cwd: .
 safety:
   invariants:
@@ -244,11 +236,10 @@ acceptance:
 - Live archive completeness, compositor behavior, browser-extension E2E and installed
   runtime are separate checks, not inferred from a capsule PASS.
 references:
-  megavault: /home/daniele/MegaVault/megavault.sqlite
-  c2: Historical-only /home/daniele/projects/codex-roadmap/roadmap.sqlite; no lifecycle
-    writes or dispatcher use.
+  megavault: ~/MegaVault/megavault.sqlite
+  c2: Historical records only. Lifecycle writes and dispatchers are retired.
 freshness:
-  reviewed_commit: c89381974dfe53d774001d1a3cb15d2eb9ea613c
+  reviewed_commit: 3039d84eaa69fa6f22a1a7162849f8a3d2ac6155
   watch_paths:
   - .github/workflows
   - prompt_history
