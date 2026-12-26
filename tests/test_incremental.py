@@ -135,6 +135,55 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(self.c.execute('SELECT input_tokens FROM executions').fetchone()[0], 30)
         self.assertEqual(self.usage(), 0)
 
+    def test_initialized_store_does_not_take_a_write_lock_under_reader(self):
+        reader = sqlite3.connect(self.db)
+        self.addCleanup(reader.close)
+        reader.execute('BEGIN')
+        reader.execute('SELECT count(*) FROM prompts').fetchone()
+        self.c.execute('PRAGMA busy_timeout=0')
+        statements = []
+        self.c.set_trace_callback(statements.append)
+        init_db(self.c)
+        self.assertFalse(self.c.in_transaction)
+        self.assertFalse(any(q.startswith(('BEGIN', 'CREATE', 'COMMIT')) for q in statements))
+        self.assertTrue(reader.in_transaction)
+
+    def test_init_still_repairs_missing_trigger_and_link_queue(self):
+        self.c.execute('DROP TRIGGER prompt_fts_update')
+        self.c.execute("DELETE FROM meta WHERE key='link_queue_initialized'")
+        self.c.commit()
+        init_db(self.c)
+        self.assertIsNotNone(self.c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='prompt_fts_update'"
+        ).fetchone())
+        self.assertEqual(self.c.execute(
+            "SELECT value FROM meta WHERE key='link_queue_initialized'"
+        ).fetchone()[0], '1')
+        self.c.execute('DROP TRIGGER prompt_fts_delete')
+        init_db(self.c)
+        self.assertIsNotNone(self.c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='prompt_fts_delete'"
+        ).fetchone())
+
+    def test_busy_commit_rolls_back_checkpoints_and_next_attempt_succeeds(self):
+        from prompt_history.incremental import atomic
+        reader = sqlite3.connect(self.db)
+        self.addCleanup(reader.close)
+        reader.execute('BEGIN')
+        reader.execute('SELECT count(*) FROM prompts').fetchone()
+        self.assertEqual(self.c.execute('PRAGMA busy_timeout').fetchone()[0], 60000)
+        self.c.execute('PRAGMA busy_timeout=0')
+        with self.assertRaises(sqlite3.OperationalError) as failure:
+            with atomic(self.c):
+                self.c.execute("INSERT INTO meta VALUES('pending_test','1')")
+        self.assertEqual(failure.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+        self.assertFalse(self.c.in_transaction)
+        self.assertIsNone(self.c.execute("SELECT 1 FROM meta WHERE key='pending_test'").fetchone())
+        reader.rollback()
+        with atomic(self.c):
+            self.c.execute("INSERT INTO meta VALUES('pending_test','2')")
+        self.assertEqual(reader.execute("SELECT value FROM meta WHERE key='pending_test'").fetchone()[0], '2')
+
     def test_nested_transaction_contention_stays_with_caller(self):
         from prompt_history.incremental import InputChanged, transactional
         calls = []

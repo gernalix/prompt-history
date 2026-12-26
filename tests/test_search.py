@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -63,7 +64,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual([(r['prompt_uid'], r['url'], r['message_id'], r['role']) for r in results],
                          [(expected, f'https://chatgpt.com/c/{chat}', 'm1', 'assistant')])
         threads = self.db.with_name('threads.sqlite')
-        with sqlite3.connect(threads) as native:
+        with closing(sqlite3.connect(threads)) as native, native:
             native.execute('CREATE TABLE threads(id TEXT, cwd TEXT, git_origin_url TEXT)')
             native.execute('INSERT INTO threads VALUES(?,?,?)', (codex, '/home/test/archivio', None))
         results = self.search('recupero', filters=filters, threads=threads)['results']
@@ -89,7 +90,7 @@ class SearchTests(unittest.TestCase):
         original = self.embedder.encode
 
         def edit_then_encode(texts, **kwargs):
-            with sqlite3.connect(self.db) as writer:
+            with closing(sqlite3.connect(self.db)) as writer, writer:
                 writer.execute('UPDATE prompts SET prompt_text=? WHERE prompt_uid=?', ('orari', uid))
             return original(texts, **kwargs)
 

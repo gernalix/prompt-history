@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import shutil
@@ -18,7 +19,7 @@ TEST_NODE = shutil.which("node")
 @patch("tools.ingest_transcripts.NODE", TEST_NODE)
 class IncrementalTranscriptTests(unittest.TestCase):
     def test_replay_preserves_duplicate_session_order_and_skips_stable_sources(self):
-        with tempfile.TemporaryDirectory() as tmp, sqlite3.connect(":memory:") as db:
+        with tempfile.TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db, db:
             root = Path(tmp)
             core = root / "fixture.mjs"
             core.write_text("""
@@ -43,7 +44,7 @@ export const codexAdapter = {
             init_db(db)
             expected = root / "full.jsonl"
             expected.write_text("".join(json.dumps(dict(json.loads(f.read_text()),filePath=str(f)))+"\n" for f in files))
-            with sqlite3.connect(":memory:") as full:
+            with closing(sqlite3.connect(":memory:")) as full, full:
                 init_db(full)
                 ingest_session_bandit_export(full, expected)
                 self.assertEqual(refresh(db, core, sessions)["processed"], 3)

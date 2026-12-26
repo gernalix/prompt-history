@@ -157,7 +157,12 @@ transcript normalization:
   or schema change resets the checkpoints. Conversations without usable position
   metadata are read in full. Checkpoints and imported records commit together.
 - The two import services share one local `flock` so they cannot write the derived SQLite
-  database concurrently.
+  database concurrently. An initialized warehouse checks queue and FTS trigger
+  readiness without starting a write transaction. Missing setup still runs under
+  the writer transaction. The derived writer waits up to 60 seconds per SQLite
+  lock conflict with readers. A failed commit rolls back the owned transaction,
+  including checkpoints, and reports failure to the service. The next scheduled
+  run can safely reprocess the same inputs.
 - `prompt-history-review.timer` runs the two optional analyses at 04:35 local time
   each day. A missed run catches up once when the user manager starts.
 

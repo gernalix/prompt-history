@@ -21,13 +21,14 @@ def atomic(conn: sqlite3.Connection):
         conn.execute('BEGIN IMMEDIATE')
     try:
         yield
+        if owner:
+            conn.commit()
     except BaseException:
+        # A busy COMMIT leaves its transaction open. Release the writer and
+        # discard its uncommitted checkpoint together with the imported rows.
         if owner:
             conn.rollback()
         raise
-    else:
-        if owner:
-            conn.commit()
 
 
 def stamp(path: Path, *, sqlite: bool = False) -> str:

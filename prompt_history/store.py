@@ -34,7 +34,9 @@ def text_hash(value: str) -> str:
 def connect(path: str | Path, *, maintenance: bool = False) -> sqlite3.Connection:
     db_path = Path(path).expanduser()
     ensure_private_database(db_path)
-    conn = sqlite3.connect(db_path.absolute().as_uri() + "?mode=rw", uri=True)
+    # The writer flock does not exclude read-only searches or backups. Allow
+    # their shared locks to drain during a real write, with a bounded wait.
+    conn = sqlite3.connect(db_path.absolute().as_uri() + "?mode=rw", uri=True, timeout=60)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     if not maintenance and conn.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
@@ -56,6 +58,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         except BaseException:
             conn.rollback()
             raise
+    elif _initialized(conn):
+        # Even an empty BEGIN IMMEDIATE can require an exclusive commit in
+        # rollback-journal mode. Keep ordinary startup entirely read-only.
+        return
     from .incremental import atomic
     with atomic(conn):
         if external_fts(conn):
@@ -63,6 +69,17 @@ def init_db(conn: sqlite3.Connection) -> None:
         if not conn.execute("SELECT 1 FROM meta WHERE key='link_queue_initialized'").fetchone():
             conn.execute("INSERT OR IGNORE INTO link_pending SELECT prompt_uid FROM prompts WHERE source='chatgpt'")
             conn.execute("INSERT INTO meta VALUES('link_queue_initialized','1')")
+
+
+def _initialized(conn: sqlite3.Connection) -> bool:
+    if not conn.execute("SELECT 1 FROM meta WHERE key='link_queue_initialized'").fetchone():
+        return False
+    if not external_fts(conn):
+        return True
+    count = conn.execute("""SELECT count(*) FROM sqlite_master
+        WHERE type='trigger' AND tbl_name='prompts'
+          AND name IN ('prompt_fts_insert', 'prompt_fts_delete', 'prompt_fts_update')""").fetchone()[0]
+    return count == 3
 
 
 def prompt_uid_for(record: dict[str, Any]) -> str:
