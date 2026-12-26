@@ -15,7 +15,9 @@ repository:
     the current primary branch and preserve all valid work.
 architecture:
   summary: >-
-    store.py owns normalized entities and SQLite/FTS persistence; adapters.py and
+    store.py owns normalized entities and SQLite/FTS persistence. Initialized syncs
+    check readiness without a write lock. Derived writes tolerate transient readers
+    and roll back failed commits with their checkpoints. adapters.py and
     chatgpt_adapters.py own input normalization with a tested public compatibility boundary.
     incremental.py tracks source fingerprints/checkpoints; maintenance.py owns guarded
     derived-store maintenance. cli.py composes these modules. Browser extension/research
@@ -239,7 +241,7 @@ references:
   megavault: ~/MegaVault/megavault.sqlite
   c2: Historical records only. Lifecycle writes and dispatchers are retired.
 freshness:
-  reviewed_commit: 3039d84eaa69fa6f22a1a7162849f8a3d2ac6155
+  reviewed_commit: 7c113e016ff9ee8c80a98e0671cb5fede7361501
   watch_paths:
   - .github/workflows
   - prompt_history
