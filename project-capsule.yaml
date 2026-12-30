@@ -33,6 +33,8 @@ architecture:
     independently of both analyses.
     Versioned outcome and review programs only classify recorded evidence and
     remain subject to digest-bound MegaVault activation.
+    The sequences query reuses the process reader, optional PM4Py and
+    closed cycles on demand. No additional capture or state.
     Local CLI commands reconcile completed usage cycles, prepare short clarification
     previews and report window coverage. The sync service reads local usage exports.
   entrypoints:
@@ -40,6 +42,8 @@ architecture:
   - tools/process_review.py
   important_paths:
   - docs/LOCAL_OBSERVATIONS.md
+  - prompt_history/sequences.py
+  - tests/test_sequences.py
   - systemd/prompt-history-sync.service
   - prompt_history
   - schema/prompt_evidence.sql

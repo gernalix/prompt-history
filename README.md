@@ -524,3 +524,41 @@ investigations. No state authorizes a command or certifies causation.
 A publication warning after new user input, an unsuccessful attempt, or
 an unconfirmed time order remains visible separately from a completed,
 ordered publication. A visible check still cannot certify a commit.
+
+### Query recorded operation sequences (2026-12-30)
+
+Use the same local derived warehouse, classifications and native thread index
+as process review. Only bounded private locators, recorded timing, closed labels
+and optional numeric evidence are returned. Do not publish the resulting JSON.
+
+```bash
+python3 -B -m prompt_history.cli sequences retry-failed --repo PROJECT --cases 32
+python3 -B -m prompt_history.cli sequences strategy-ok --tool search --failure missing
+python3 -B -m prompt_history.cli sequences repeat-read --tool mcpToolCall --pm4py
+python3 -B -m prompt_history.cli sequences change-test-publish --thread THREAD
+python3 -B -m prompt_history.cli sequences costly --with-costs --parent PARENT
+```
+
+By default sample recent native threads, up to 512 per request. Use repeated
+`--thread` arguments for an exact set. `--task` selects threads associated
+with a recorded task type. Project and task filters describe thread scope,
+not a causal link to a particular edit. Parent links come from native spawn
+edges. No results cross a user boundary or turn. Overlap and unknown clocks
+remain visible. An ordered change of strategy followed by a successful
+operation does not prove a fix. A test requires a passing runner footer.
+PM4Py counts the directly following activities of each matched window,
+including intervening steps. Windows may overlap. Frequencies are observations,
+not independent trials. No new history, model calls, index or background job.
+
+The optional cost join reads at most 4,096 recent local cycle summaries through
+the usage adapter. Require one confirmed closed cycle with exact thread and
+turn, then compare uncached input with earlier members of the same model,
+effort, tools, output and duration cohort. A flag concerns the whole turn.
+Missing or ambiguous attribution is unknown. A partial response exits 2.
+
+Compare read identity, context and recorded output within eight operations
+and 30 seconds. Writes, failures, unclear ordering, unknown operations and
+truncation invalidate reuse. Read-only MCP hints, mutable files and repeated
+successful output alone do not prove safety. Even matched immutable Git
+objects are evidence for review only. Never skip a retry, safety check,
+verification or refresh based on a recorded sequence.

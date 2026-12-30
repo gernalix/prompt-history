@@ -421,10 +421,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--db", required=True)
     p.set_defaults(func=cmd_blockers)
 
-    from . import clarification, coverage_window, usage_delta
+    from . import clarification, coverage_window, sequences, usage_delta
     usage_delta.register(sub)
     clarification.register(sub)
     coverage_window.register(sub)
+    sequences.register(sub)
     return parser
 
 

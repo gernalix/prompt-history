@@ -1,0 +1,342 @@
+"""Bounded queries over process.sequence. No second history store or command execution."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+from itertools import groupby
+
+from . import process, recorded_outcomes, review_programs, search_outcome, usage_delta
+from .followup import valid_time
+from .native_projection import NativeRows
+from .observations import command, instant, readonly
+from .search import DEFAULT_DB, DEFAULT_THREADS, thread_projects
+
+NAMES = ("retry-failed", "strategy-ok", "repeat-read", "change-test-publish", "costly")
+LIMIT = 8
+AGE_MS = 30000
+PIN = re.compile(r"[a-f0-9]{40}:[a-zA-Z0-9_./-]{1,512}")
+SAFE_PATH = re.compile(r"[a-zA-Z0-9_./-]{1,512}")
+PRIVATE = re.compile(r"(?i)(?:^|[./_-])(?:env|secret|credentials?|tokens?|password|auth|private|security|verify)(?:[./_-]|$)")
+TRUNCATED = re.compile(r"(?i)truncated|omitted|output limit|more lines|redacted|\[hidden\]")
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).digest()
+
+
+@dataclass(frozen=True)
+class Evidence:
+    identity: bytes = b""
+    context: bytes = b""
+    output: bytes = b""
+    read: str = ""
+    immutable: bool = False
+    verified_test: bool = False
+    push: bool = False
+    exact: bytes = b""
+
+
+def project(meta):
+    """Immediate one-way reduction. Never retain arguments, locations or response text."""
+    item = meta.get("item") or {}
+    kind = meta.get("item_type")
+    if kind == "mcpToolCall":
+        server, tool = item.get("server"), item.get("tool")
+        if not server or not tool or "arguments" not in item:
+            return Evidence()
+        context = fingerprint([server, item.get("environmentId"), item.get("appContext"), item.get("pluginId")])
+        identity = fingerprint([server, tool, item["arguments"], context.hex()])
+        result = item.get("result")
+        read = (item.get("readOnlyHint") is True and not item.get("error")
+                and not (isinstance(result, dict) and result.get("isError")))
+        # Even a read-only hint does not establish immutability or permission to replay.
+        return Evidence(identity, context, fingerprint(result) if result and read else b"",
+                        "mcp" if read else "", exact=identity)
+    if kind != "commandExecution" or not item.get("cwd") or not item.get("command"):
+        return Evidence()
+    context = fingerprint([item["cwd"], item.get("environmentId"), item.get("source")])
+    words = recorded_outcomes.simple_command(item)
+    exact = identity = fingerprint([context.hex(), item["command"]])
+    output = item.get("aggregatedOutput")
+    if not words:
+        return Evidence(identity, context, exact=identity)
+    executable = words[0].removeprefix("/usr/bin/").removeprefix("/bin/")
+    rest = list(words[1:])
+    pinned = False
+    read = ""
+    if executable == "cat":
+        if rest[:1] == ["--"]:
+            rest = rest[1:]
+        if len(rest) == 1 and SAFE_PATH.fullmatch(rest[0]) and not rest[0].startswith("-"):
+            # Only ./ is redundant. Collapsing .. would be unsound with a symbolic link.
+            path = rest[0].removeprefix("./")
+            if not path.startswith(("/proc/", "/sys/", "/dev/", "/run/")) and not PRIVATE.search(path):
+                identity = fingerprint([context.hex(), "cat", path])
+                read = "file"
+    elif executable == "git" and (rest[:-1] == ["show"] or rest[:-1] == ["cat-file", "blob"]):
+        spec = rest[-1]
+        if PIN.fullmatch(spec) and ".." not in spec and not PRIVATE.search(spec):
+            identity = fingerprint([context.hex(), "blob", spec])
+            read, pinned = "blob", True
+    complete = (read and item.get("status") == "completed" and type(item.get("exitCode")) is int
+                and item["exitCode"] == 0 and isinstance(output, str) and output
+                and not item.get("truncated") and not TRUNCATED.search(output))
+    test = (process.family(item["command"]) == "test" or
+            "module" in review_programs.command_symbols(item["command"]) and
+            any(t in words for t in ("unittest", "pytest")))
+    return Evidence(identity, context, fingerprint(output) if complete else b"", read, pinned,
+                    test and review_programs.test_footer(output) == "ok" and item.get("exitCode") == 0,
+                    executable == "git" and rest[:1] == ["push"] and "--dry-run" not in rest and "-n" not in rest, exact)
+
+
+class Capture(NativeRows):
+    def __init__(self, warehouse):
+        super().__init__(warehouse)
+        self.evidence = {}
+
+    def execute(self, query, parameters):
+        for row in super().execute(query, parameters):
+            if row[1] == "tool" and row[0]:
+                meta = json.loads(row[4])
+                key = meta.get("turn_id"), row[0]
+                self.evidence[key] = project(meta) if key not in self.evidence else Evidence()
+            yield row
+
+
+def order(a, b):
+    if not all(type(t) is int for t in (a[7], a[8], b[7], b[8])):
+        return "unknown_clock"
+    if not valid_time(a[7], a[8]) or not valid_time(b[7], b[8]):
+        return "invalid_clock"
+    return "ordered" if valid_time(a[8], b[7]) else "overlap"
+
+
+def patterns(events, details):
+    """Indices into the unmodified miner trace. Only within a single ordered turn."""
+    if any(a[0] >= b[0] for a, b in zip(events, events[1:])):
+        return
+    failed, reads = {}, {}
+    edited = tested = previous = None
+    work = 0
+    for i, current in enumerate(events):
+        label, state = current[2:4]
+        if label in ("user", "final"):
+            failed.clear()
+            reads.clear()
+            edited = tested = previous = None
+            continue
+        if label == "message":
+            continue
+        work += 1
+        detail = details.get(current[1], Evidence())
+        if previous is not None and order(events[previous], current) != "ordered":
+            reads.clear()
+        if detail.identity and detail.exact:
+            prior = failed.pop(detail.exact, None)
+            if prior and work - prior[1] <= LIMIT and state == "error":
+                yield "retry-failed", [prior[0], i], "observed"
+            if state == "error":
+                failed[detail.exact] = (i, work)
+            if previous is not None and events[previous][3] == "error" and state == "ok":
+                last = details.get(events[previous][1], Evidence())
+                if (last.identity and last.context and last.context == detail.context
+                        and last.identity != detail.identity):
+                    yield "strategy-ok", [previous, i], "association_only"
+        if state != "ok" or not detail.read or not detail.output:
+            reads.clear()
+        else:
+            prior = reads.get(detail.identity)
+            if prior and work - prior[1] <= LIMIT:
+                before = events[prior[0]]
+                earlier = details[before[1]]
+                if (earlier.output == detail.output and order(before, current) == "ordered"
+                        and current[7] - before[8] <= AGE_MS):
+                    grade = "verified_blob" if detail.immutable and earlier.immutable else "observed_only"
+                    yield "repeat-read", [prior[0], i], grade
+            # Mutable services and live MCP calls are not safe intervening reads.
+            if detail.read == "mcp":
+                reads.clear()
+            reads[detail.identity] = (i, work)
+        if label == "fileChange":
+            edited, tested = (i if state == "ok" else None), None
+        elif edited is not None:
+            if detail.verified_test and state == "ok":
+                tested = i
+            elif detail.push and state == "ok" and tested is not None:
+                if details.get(events[tested][1], Evidence()).context == detail.context:
+                    yield "change-test-publish", [edited, tested, i], "observed_only"
+                edited = tested = None
+            elif not detail.read:
+                tested = None
+        previous = i
+
+
+def ordered_steps(events):
+    if len({e[0] for e in events}) != len(events) or len({e[1] for e in events}) != len(events):
+        return None
+    return sorted(events, key=lambda e: e[0])
+
+
+def project_turns(db, thread, options):
+    tap = Capture(db)
+    counts = Counter()
+    turns = process.sequence(tap, process.NATIVE, thread, counts, lambda *_: None, **options)
+    for turn, rows in turns.items():
+        events = ordered_steps(rows)
+        if events is None:
+            yield turn, None, {}
+            continue
+        details = {e[1]: tap.evidence.get((turn, e[1]), Evidence()) for e in events}
+        yield turn, events, details
+
+
+def evidence(events, indices):
+    chosen = [events[i] for i in indices]
+    clocks = [order(a, b) for a, b in zip(chosen, chosen[1:])]
+    return dict(order=next((x for x in clocks if x != "ordered"), "ordered"),
+                steps=[dict(ordinal=e[0], message_id=e[1], activity=e[2], outcome=e[3],
+                            error=e[5], start_ms=e[7], end_ms=e[8]) for e in chosen])
+
+
+def options():
+    return dict(empty_search=search_outcome.enabled(), outcome_rules=recorded_outcomes.active(),
+                programs={k: v[1] for k, v in review_programs.active().items()})
+
+
+def costs(root, threads, *, cap=4096):
+    """Reuse the local cycle adapter and its prior-only baseline. Never advance its cursor."""
+    index, before = usage_delta.index_rows(root)
+    rows = sorted((r for r in index.values() if r.get("timestamp_end_utc")),
+                  key=lambda r: instant(r["timestamp_end_utc"]))[-cap:]
+    history = defaultdict(list)
+    result = {}
+    for _, group in groupby(rows, key=lambda r: instant(r["timestamp_end_utc"])):
+        accepted = []
+        for row in group:
+            data, _, _ = usage_delta.read_cycle(root, row, None)
+            if data["status"] not in usage_delta.CLOSED:
+                continue
+            key = usage_delta.cohort(data)
+            if data["session"] in threads and data["turn"]:
+                pair = data["session"], data["turn"]
+                result[pair] = None if pair in result else dict(
+                    cycle_id=row["cycle_id"], uncached=data["uncached"],
+                    **usage_delta.baseline(history[key], data["uncached"]))
+            accepted.append((key, data["uncached"]))
+        for key, n in accepted:
+            history[key].append(n)
+    if usage_delta.member_stamp(root, root/"index"/"prompts.jsonl") != before:
+        raise ValueError("usage source changed")
+    return result
+
+
+def search(db, threads, *, query="all", tool=None, condition=None, limit=20,
+           usage=None, miner=None, policy=None, parents=None):
+    """Read each selected case once. Never infer edges between turns or branches."""
+    if query not in ("all", *NAMES) or not 1 <= limit <= 200:
+        raise ValueError("invalid query or limit")
+    policy = options() if policy is None else policy
+    matches, counts, examples, activity = [], Counter(), Counter(), Counter()
+    for thread in dict.fromkeys(threads):
+        counts["threads"] += 1
+        previous = counts["turns"] + counts["ambiguous_turns"]
+        for turn, events, details in project_turns(db, thread, policy):
+            if events is None:
+                counts["ambiguous_turns"] += 1
+                continue
+            counts["turns"] += 1
+            cost = (usage or {}).get((thread, turn))
+            if cost:
+                counts["linked_costs"] += 1
+            paths = list(patterns(events, details))
+            if cost and cost["decision"] == "candidate":
+                for i in range(1, len(events)):
+                    if all(events[j][2] not in ("message", "user", "final") for j in (i-1, i)):
+                        paths.append(("costly", [i-1, i], "turn_association_only"))
+            for name, indices, grade in paths:
+                if query not in ("all", name):
+                    continue
+                chosen = [events[i] for i in indices]
+                if tool and not any(e[2] == tool for e in chosen):
+                    continue
+                if condition and not any(e[5] == condition for e in chosen):
+                    continue
+                info = evidence(events, indices)
+                counts[name] += 1
+                examples[tuple(f"{e[2]}.{e[3]}" for e in chosen)] += 1
+                if len(matches) < limit:
+                    matches.append(dict(source=process.NATIVE, thread=thread, turn=turn,
+                                        parent_thread=(parents or {}).get(thread),
+                                        pattern=name, evidence=grade, cost=cost, **info))
+                if miner:
+                    activity.update(miner([[f"{e[2]}.{e[3]}" for e in events[indices[0]:indices[-1]+1]]]))
+        if counts["turns"] + counts["ambiguous_turns"] == previous:
+            counts["without_ordered_evidence"] += 1
+    return dict(status="PARTIAL" if not counts["turns"] or counts["ambiguous_turns"] or counts["without_ordered_evidence"] or
+                (query == "costly" and not counts["linked_costs"]) else "OK",
+                counts=dict(counts), matches=matches,
+                recurring=[dict(path=list(path), occurrences=n) for path,n in examples.most_common(20) if n>=2],
+                matched_path_edges=dict(activity), cost_scope="turn_only" if usage is not None else "not_requested")
+
+
+def run(args):
+    from tools.process_review import discover
+    if not 1 <= args.cases <= 512:
+        raise ValueError("invalid sample size")
+    selected = set(thread_projects(args.threads, args.repo)) if args.repo else None
+    with readonly(args.db) as db, readonly(args.threads) as native:
+        # The activity owner supplies the project match. No personal content is queried here.
+        if args.thread:
+            threads = list(dict.fromkeys(args.thread))
+            if len(threads) > args.cases:
+                raise ValueError("too many selected threads")
+        else:
+            threads = [r[0] for r in native.execute(
+                "SELECT id FROM threads ORDER BY updated_at DESC,id LIMIT 10000")
+                if selected is None or r[0] in selected]
+        if selected is not None:
+            threads = [t for t in threads if t in selected]
+        if args.task:
+            known = {r[0] for r in db.execute(
+                "SELECT conversation_id FROM prompts WHERE source=? AND task_type=? "
+                "UNION SELECT session_id FROM executions e JOIN prompts p USING(prompt_uid) "
+                "WHERE e.source='codex-usage' AND p.task_type=?", (process.NATIVE, args.task, args.task))}
+            threads = [t for t in threads if t in known]
+        if args.parent:
+            threads = [r[0] for r in native.execute(
+                "SELECT child_thread_id FROM thread_spawn_edges WHERE parent_thread_id=? ORDER BY child_thread_id",
+                (args.parent,)) if r[0] in threads]
+        threads = threads[:args.cases]
+        parents = defaultdict(list)
+        if native.execute("SELECT 1 FROM sqlite_master WHERE name='thread_spawn_edges'").fetchone():
+            for child, parent in native.execute(
+                    "SELECT child_thread_id,parent_thread_id FROM thread_spawn_edges WHERE child_thread_id "
+                    "IN (SELECT value FROM json_each(?))", (json.dumps(threads),)):
+                parents[child].append(parent)
+        usage = costs(Path(args.exports).expanduser().resolve(), set(threads)) if args.with_costs or args.pattern == "costly" else None
+        return search(db, threads, query=args.pattern, tool=args.tool, condition=args.failure, limit=args.limit,
+                      miner=discover if args.pm4py else None, usage=usage,
+                      parents={k: v[0] for k,v in parents.items() if len(v)==1})
+
+
+def register(sub):
+    p = sub.add_parser("sequences", help="Find observed native operation paths in the local warehouse")
+    p.add_argument("pattern", choices=("all", *NAMES), nargs="?", default="all")
+    p.add_argument("--db", default=DEFAULT_DB)
+    p.add_argument("--threads", default=DEFAULT_THREADS)
+    p.add_argument("--exports", default="~/.local/share/codex-usage/exports")
+    p.add_argument("--thread", action="append")
+    p.add_argument("--parent")
+    p.add_argument("--repo")
+    p.add_argument("--task")
+    p.add_argument("--tool")
+    p.add_argument("--failure")
+    p.add_argument("--cases", type=int, default=32)
+    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--with-costs", action="store_true")
+    p.add_argument("--pm4py", action="store_true")
+    p.set_defaults(func=command(run))
