@@ -560,7 +560,11 @@ The optional cost join reads at most 4,096 recent local cycle summaries through
 the usage adapter. Require one confirmed closed cycle with exact thread and
 turn, then compare uncached input with earlier members of the same model,
 effort, tools, output and duration cohort. A flag concerns the whole turn.
-Missing or ambiguous attribution is unknown. A partial response exits 2.
+For a pending cycle the existing native completion check requires a final
+item and a matching clock. Unmeasured pending cycles, unconfirmed turns
+and guardian calls are not assigned to a parent operation. See cost_coverage
+for missing counters, confirmation sources and exclusions. A partial response
+exits 2.
 
 Compare read identity, context and recorded output within eight operations
 and 30 seconds. Writes, failures, unclear ordering, unknown operations and

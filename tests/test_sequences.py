@@ -194,3 +194,30 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(facts["c","0"]["decision"], "insufficient")
         self.assertEqual(facts["c","11"]["decision"], "candidate")
         self.assertEqual(facts["c","11"]["n"], 11)
+
+        import sqlite3
+        from collections import Counter
+        history = root/"thread_history_1.sqlite"
+        with sqlite3.connect(history) as db:
+            db.execute("CREATE TABLE thread_turns(thread_id,turn_id,status,completed_at,final_agent_item_id)")
+            db.execute("INSERT INTO thread_turns VALUES ('c','11','completed',?,'proof')",
+                       (seq.instant("2026-01-01T00:00:12Z").timestamp(),))
+        for i in [9,10,11]:
+            data = json.loads(rows[i])
+            data["status"] = "unknown"
+            rows[i] = json.dumps(data)+"\n"
+            path = root/data["path"]/"metrics.json"
+            metrics = json.loads(path.read_text())
+            metrics["status"] = "unknown"
+            if i==9:
+                metrics["input_tokens"] = None
+            path.write_text(json.dumps(metrics))
+        (root/"index/prompts.jsonl").write_text("".join(rows))
+        audit=Counter()
+        facts = seq.costs(root, {"c"}, home=root, audit=audit)
+        self.assertEqual(audit["unmeasured"],1)
+        self.assertEqual(audit["unverified"],1)
+        self.assertEqual(audit["native"],1)
+        self.assertNotIn(("c","10"),facts)
+        self.assertEqual(facts["c","11"]["proof"], "native")
+        self.assertEqual(facts["c","11"]["n"], 9)

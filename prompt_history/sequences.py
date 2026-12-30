@@ -287,25 +287,47 @@ def options():
                 programs={k: v[1] for k, v in review_programs.active().items()})
 
 
-def costs(root, threads, *, cap=4096):
+def costs(root, threads, *, cap=4096, native=None, home=None, history_db=None, audit=None):
     """Reuse the local cycle adapter and its prior-only baseline. Never advance its cursor."""
     index, before = usage_delta.index_rows(root)
     rows = sorted((r for r in index.values() if r.get("timestamp_end_utc")),
                   key=lambda r: instant(r["timestamp_end_utc"]))[-cap:]
+    audit = Counter() if audit is None else audit
+    records, pairs = {}, Counter()
+    audit["scanned"] = len(rows)
+    for row in rows:
+        try:
+            data, _, _ = usage_delta.read_cycle(root, row, None)
+        except ValueError as exc:
+            # Publishers can leave a provisional cycle without measured token
+            # counts. Other inconsistencies, path or stamp failures stay fatal.
+            if (str(exc) != "invalid count" or
+                    str(row.get("status", "unknown")).lower() not in usage_delta.PENDING):
+                raise
+            audit["unmeasured"] += 1
+            continue
+        records[row["cycle_id"]] = data
+        pairs[data["session"],data["turn"]] += 1
+    home = home or Path.home()/".codex"
+    usage_delta.confirm(records, native or Path(DEFAULT_THREADS).expanduser(), home,
+                        history_db or home/"thread_history_1.sqlite")
     history = defaultdict(list)
     result = {}
-    for _, group in groupby(rows, key=lambda r: instant(r["timestamp_end_utc"])):
+    ordered = sorted(records.items(), key=lambda item: instant(item[1]["end"]))
+    for _, group in groupby(ordered, key=lambda item: instant(item[1]["end"])):
         accepted = []
-        for row in group:
-            data, _, _ = usage_delta.read_cycle(root, row, None)
-            if data["status"] not in usage_delta.CLOSED:
+        for cycle, data in group:
+            audit[data["proof"]] += 1
+            if data["proof"] not in ("publisher", "native"):
                 continue
             key = usage_delta.cohort(data)
+            pair = data["session"], data["turn"]
             if data["session"] in threads and data["turn"]:
-                pair = data["session"], data["turn"]
-                result[pair] = None if pair in result else dict(
-                    cycle_id=row["cycle_id"], uncached=data["uncached"],
-                    **usage_delta.baseline(history[key], data["uncached"]))
+                if pairs[pair] != 1 or data["model"] == "codex-auto-review":
+                    audit["ambiguous_or_guardian"] += 1
+                else:
+                    result[pair] = dict(cycle_id=cycle, proof=data["proof"], uncached=data["uncached"],
+                                        **usage_delta.baseline(history[key], data["uncached"]))
             accepted.append((key, data["uncached"]))
         for key, n in accepted:
             history[key].append(n)
@@ -432,11 +454,21 @@ def run(args):
                     "SELECT child_thread_id,parent_thread_id FROM thread_spawn_edges WHERE child_thread_id "
                     "IN (SELECT value FROM json_each(?))", (json.dumps(threads),)):
                 parents[child].append(parent)
-        usage = costs(Path(args.exports).expanduser().resolve(), set(threads)) if args.with_costs or args.pattern == "costly" else None
-        return search(db, threads, query=args.pattern, tool=args.tool, condition=args.failure, limit=args.limit,
-                      path=args.path, mcp=args.mcp,
-                      miner=discover if args.pm4py else None, usage=usage,
-                      parents={k: v[0] for k,v in parents.items() if len(v)==1})
+        audit = Counter()
+        usage = None
+        if args.with_costs or args.pattern == "costly":
+            usage = costs(Path(args.exports).expanduser().resolve(), set(threads), audit=audit,
+                          native=Path(args.threads).expanduser(), home=Path(args.codex_home).expanduser(),
+                          history_db=Path(args.history).expanduser() if args.history else None)
+        result = search(db, threads, query=args.pattern, tool=args.tool, condition=args.failure, limit=args.limit,
+                        path=args.path, mcp=args.mcp, miner=discover if args.pm4py else None, usage=usage,
+                        parents={k: v[0] for k,v in parents.items() if len(v)==1})
+        if usage is not None:
+            result["cost_coverage"] = dict(audit)
+            if (audit["unmeasured"] or audit["unverified"] or
+                    result["counts"].get("linked_costs", 0) < result["counts"].get("turns", 0)):
+                result["status"] = "PARTIAL"
+        return result
 
 
 def register(sub):
@@ -456,5 +488,7 @@ def register(sub):
     p.add_argument("--cases", type=int, default=32)
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--with-costs", action="store_true")
+    p.add_argument("--codex-home", default="~/.codex")
+    p.add_argument("--history", help="Native thread history used to verify pending cycles")
     p.add_argument("--pm4py", action="store_true")
     p.set_defaults(func=command(run))
