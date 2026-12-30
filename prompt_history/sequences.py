@@ -15,6 +15,7 @@ from .native_projection import NativeRows
 from .observations import command, instant, readonly
 from .search import DEFAULT_DB, DEFAULT_THREADS, thread_projects
 
+PROJECTION = "observed-v1:" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 NAMES = ("retry-failed", "strategy-ok", "repeat-read", "change-test-publish", "costly")
 LIMIT = 8
 AGE_MS = 30000
@@ -183,6 +184,72 @@ def patterns(events, details):
             elif not detail.read:
                 tested = None
         previous = i
+
+
+def additional(events, details):
+    """Only repetitions not already counted by process.analyze."""
+    for name, (i, *tail), grade in patterns(events, details):
+        if name != "repeat-read":
+            continue
+        j = tail[-1]
+        a, b = events[i], events[j]
+        adjacent = not any(e[2] != "message" for e in events[i+1:j])
+        if (b[2] != "mcpToolCall" and adjacent
+                and details[a[1]].exact == details[b[1]].exact):
+            continue
+        yield i, j, grade
+
+
+class ReviewRows(NativeRows):
+    """Reduce only successful read candidates on the existing miner's single pass."""
+    def __init__(self, warehouse):
+        super().__init__(warehouse)
+        self.turns, self.details, self.incomplete = defaultdict(list), {}, False
+
+    def execute(self, query, parameters):
+        for row in super().execute(query, parameters):
+            mid, role, _, _, raw, _ = row
+            meta = json.loads(raw)
+            ordinal, turn = meta.get("ordinal"), meta.get("turn_id")
+            if type(ordinal) is not int or not turn or not mid:
+                self.incomplete = True
+                yield row
+                continue
+            item, kind = meta.get("item") or {}, meta.get("item_type")
+            label = "user" if role == "user" else "otherTool"
+            if role == "assistant":
+                label = "final" if item.get("phase") == "final_answer" else "message"
+            good = False
+            if (role == "tool" and kind in ("commandExecution", "mcpToolCall")
+                    and item.get("status") == "completed"):
+                cmd = item.get("command") or ""
+                if kind == "mcpToolCall" or isinstance(cmd, str) and ("cat" in cmd or "git" in cmd):
+                    detail = project(meta)
+                    if detail.output:
+                        self.details[turn, mid] = detail
+                        label = kind if kind == "mcpToolCall" else process.family(cmd)
+                        good = True
+            self.turns[turn].append((ordinal, mid, label, "ok" if good else "unknown", None,
+                                     None, None, meta.get("started_at_ms"), meta.get("completed_at_ms")))
+            yield row
+
+    def extend(self, case):
+        if self.incomplete:
+            return
+        for turn, unsorted in self.turns.items():
+            events = ordered_steps(unsorted)
+            if events is None:
+                continue
+            details = {e[1]: self.details.get((turn, e[1]), Evidence()) for e in events}
+            for i, j, grade in additional(events, details):
+                _, mid, label = events[j][:3]
+                key = "automation:repeat:" + label
+                case["signals"][key] = case["signals"].get(key, 0) + 1
+                case["examples"].setdefault(key, mid)
+                review_programs.count(case["review"], key, "same_output")
+                counts = case["counts"]
+                field = "repeat_" + grade
+                counts[field] = counts.get(field, 0) + 1
 
 
 def ordered_steps(events):

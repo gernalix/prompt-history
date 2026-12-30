@@ -53,6 +53,30 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(hit["evidence"], "observed_only")
         self.assertEqual(result["recurring"][0]["occurrences"], 2)
 
+    def test_same_pass_signals_do_not_duplicate_consecutive_events(self):
+        from tools.process_review import refresh
+        self.add("cat a.py")
+        self.add("cat a.py")
+        self.add("cat b.py")
+        self.add("/bin/cat a.py")
+        mcp = dict(kind="mcpToolCall", server="fixture", tool="read", arguments={"path": "hidden"},
+                   result={"content": "sensitive"}, readOnlyHint=True)
+        self.add(**mcp)
+        self.add(**mcp)
+        report = self.root / "report"
+        def collect():
+            return refresh(self.db, {"c": ("cli", None)}, report, miner=lambda _: {}, engine="test")
+        self.assertEqual(collect()["analyzed"], 1)
+        self.assertEqual(collect()["reused"], 1)
+        raw = report.read_text()
+        self.assertNotRegex(raw, "sensitive|secret_fixture|private-cwd|hidden")
+        case = json.loads(raw)["cases"][seq.process.NATIVE+":c"]
+        for label, expected in (("inspect", 2), ("mcpToolCall", 1)):
+            key = "automation:repeat:" + label
+            self.assertEqual(case["signals"][key], expected)
+            self.assertEqual(case["review"]["checks"][key]["same_output"], expected)
+        self.assertEqual(case["counts"]["repeat_observed_only"], 2)
+
     def test_pinned_blob_and_barriers(self):
         target = "a"*40+":lib.py"
         self.add("git show "+target)

@@ -568,3 +568,10 @@ truncation invalidate reuse. Read-only MCP hints, mutable files and repeated
 successful output alone do not prove safety. Even matched immutable Git
 objects are evidence for review only. Never skip a retry, safety check,
 verification or refresh based on a recorded sequence.
+
+The scheduled process review also contributes additional matching reads
+to its existing automation signals. Only actions missing from its adjacent
+command counts are added. This projection runs on the same row stream.
+Signals keep a closed quality label and the existing message locator. The
+first review refreshes native cases once, then reuses unchanged digests.
+It never dispatches, skips or authorizes a tool call.
