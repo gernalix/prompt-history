@@ -38,6 +38,7 @@ class Evidence:
     verified_test: bool = False
     push: bool = False
     exact: bytes = b""
+    mcp: bytes = b""
 
 
 def project(meta):
@@ -46,16 +47,18 @@ def project(meta):
     kind = meta.get("item_type")
     if kind == "mcpToolCall":
         server, tool = item.get("server"), item.get("tool")
-        if not server or not tool or "arguments" not in item:
+        if not all(isinstance(v, str) and v for v in (server, tool)) or "arguments" not in item:
             return Evidence()
         context = fingerprint([server, item.get("environmentId"), item.get("appContext"), item.get("pluginId")])
         identity = fingerprint([server, tool, item["arguments"], context.hex()])
         result = item.get("result")
-        read = (item.get("readOnlyHint") is True and not item.get("error")
+        read = (item.get("readOnlyHint") is True and not item.get("destructiveHint")
+                and not item.get("error") and not item.get("truncated")
+                and not PRIVATE.search(tool) and not TRUNCATED.search(str(result))
                 and not (isinstance(result, dict) and result.get("isError")))
         # Even a read-only hint does not establish immutability or permission to replay.
         return Evidence(identity, context, fingerprint(result) if result and read else b"",
-                        "mcp" if read else "", exact=identity)
+                        "mcp" if read else "", exact=identity, mcp=fingerprint([server, tool]))
     if kind != "commandExecution" or not item.get("cwd") or not item.get("command"):
         return Evidence()
     context = fingerprint([item["cwd"], item.get("environmentId"), item.get("source")])
@@ -74,12 +77,13 @@ def project(meta):
         if len(rest) == 1 and SAFE_PATH.fullmatch(rest[0]) and not rest[0].startswith("-"):
             # Only ./ is redundant. Collapsing .. would be unsound with a symbolic link.
             path = rest[0].removeprefix("./")
-            if not path.startswith(("/proc/", "/sys/", "/dev/", "/run/")) and not PRIVATE.search(path):
+            if (not path.startswith("/") and ".." not in path.split("/")
+                    and not PRIVATE.search(path)):
                 identity = fingerprint([context.hex(), "cat", path])
                 read = "file"
     elif executable == "git" and (rest[:-1] == ["show"] or rest[:-1] == ["cat-file", "blob"]):
         spec = rest[-1]
-        if PIN.fullmatch(spec) and ".." not in spec and not PRIVATE.search(spec):
+        if PIN.fullmatch(spec) and ".." not in spec and not PRIVATE.search(spec.split(":", 1)[1]):
             identity = fingerprint([context.hex(), "blob", spec])
             read, pinned = "blob", True
     complete = (read and item.get("status") == "completed" and type(item.get("exitCode")) is int
@@ -90,7 +94,7 @@ def project(meta):
             any(t in words for t in ("unittest", "pytest")))
     return Evidence(identity, context, fingerprint(output) if complete else b"", read, pinned,
                     test and review_programs.test_footer(output) == "ok" and item.get("exitCode") == 0,
-                    executable == "git" and rest[:1] == ["push"] and "--dry-run" not in rest and "-n" not in rest, exact)
+                    executable == "git" and rest[:1] == ["push"] and not any(x.startswith("-") for x in rest[1:]), exact)
 
 
 class Capture(NativeRows):
@@ -135,6 +139,10 @@ def patterns(events, details):
         detail = details.get(current[1], Evidence())
         if previous is not None and order(events[previous], current) != "ordered":
             reads.clear()
+        if work > LIMIT:
+            for index in (failed, reads):
+                for key in [key for key, (_, when) in index.items() if work - when > LIMIT]:
+                    del index[key]
         if detail.identity and detail.exact:
             prior = failed.pop(detail.exact, None)
             if prior and work - prior[1] <= LIMIT and state == "error":
@@ -168,7 +176,9 @@ def patterns(events, details):
                 tested = i
             elif detail.push and state == "ok" and tested is not None:
                 if details.get(events[tested][1], Evidence()).context == detail.context:
-                    yield "change-test-publish", [edited, tested, i], "observed_only"
+                    indices = [edited, tested, i]
+                    timing = evidence(events, indices)["order"]
+                    yield "change-test-publish", indices, "observed_only" if timing == "ordered" else "uncertain"
                 edited = tested = None
             elif not detail.read:
                 tested = None
@@ -185,6 +195,9 @@ def project_turns(db, thread, options):
     tap = Capture(db)
     counts = Counter()
     turns = process.sequence(tap, process.NATIVE, thread, counts, lambda *_: None, **options)
+    if counts["unordered"] or counts["unidentified"]:
+        yield None, None, {}
+        return
     for turn, rows in turns.items():
         events = ordered_steps(rows)
         if events is None:
@@ -234,11 +247,41 @@ def costs(root, threads, *, cap=4096):
     return result
 
 
+def parse_path(path):
+    if not path:
+        return ()
+    terms = path.split(",")
+    if not 2 <= len(terms) <= LIMIT or any(
+            not re.fullmatch(r"(?:[a-zA-Z_]{1,32}|\*)[.](?:[a-z_]{1,32}|\*)", term)
+            for term in terms):
+        raise ValueError("use 2 to 8 comma-separated activity.outcome pairs")
+    return tuple(tuple(term.split(".")) for term in terms)
+
+
+def consecutive(events, terms):
+    """Match adjacent recorded operations. Intervening assistant notes are visible in PM4Py."""
+    window = []
+    for i, step in enumerate(events):
+        if step[2] in ("user", "final"):
+            window.clear()
+        elif step[2] != "message":
+            window.append(i)
+            window = window[-len(terms):]
+            if len(window) == len(terms) and all(
+                    label in ("*", events[j][2]) and state in ("*", events[j][3])
+                    for j, (label, state) in zip(window, terms)):
+                yield "path", window[:], "observed_only"
+
+
 def search(db, threads, *, query="all", tool=None, condition=None, limit=20,
-           usage=None, miner=None, policy=None, parents=None):
+           usage=None, miner=None, policy=None, parents=None, path=None, mcp=None):
     """Read each selected case once. Never infer edges between turns or branches."""
     if query not in ("all", *NAMES) or not 1 <= limit <= 200:
         raise ValueError("invalid query or limit")
+    terms = parse_path(path)
+    if terms and query != "all":
+        raise ValueError("choose a named pattern or a path")
+    target = fingerprint(list(mcp)) if mcp else None
     policy = options() if policy is None else policy
     matches, counts, examples, activity = [], Counter(), Counter(), Counter()
     for thread in dict.fromkeys(threads):
@@ -252,8 +295,8 @@ def search(db, threads, *, query="all", tool=None, condition=None, limit=20,
             cost = (usage or {}).get((thread, turn))
             if cost:
                 counts["linked_costs"] += 1
-            paths = list(patterns(events, details))
-            if cost and cost["decision"] == "candidate":
+            paths = list(consecutive(events, terms) if terms else patterns(events, details))
+            if not terms and cost and cost["decision"] == "candidate":
                 for i in range(1, len(events)):
                     if all(events[j][2] not in ("message", "user", "final") for j in (i-1, i)):
                         paths.append(("costly", [i-1, i], "turn_association_only"))
@@ -262,6 +305,8 @@ def search(db, threads, *, query="all", tool=None, condition=None, limit=20,
                     continue
                 chosen = [events[i] for i in indices]
                 if tool and not any(e[2] == tool for e in chosen):
+                    continue
+                if target and not any(details[e[1]].mcp == target for e in chosen):
                     continue
                 if condition and not any(e[5] == condition for e in chosen):
                     continue
@@ -296,7 +341,10 @@ def run(args):
                 raise ValueError("too many selected threads")
         else:
             threads = [r[0] for r in native.execute(
-                "SELECT id FROM threads ORDER BY updated_at DESC,id LIMIT 10000")
+                "SELECT id FROM threads WHERE id IN (SELECT child_thread_id FROM thread_spawn_edges "
+                "WHERE parent_thread_id=?) ORDER BY updated_at DESC,id LIMIT 10000" if args.parent
+                else "SELECT id FROM threads ORDER BY updated_at DESC,id LIMIT 10000",
+                (args.parent,) if args.parent else ())
                 if selected is None or r[0] in selected]
         if selected is not None:
             threads = [t for t in threads if t in selected]
@@ -306,7 +354,7 @@ def run(args):
                 "UNION SELECT session_id FROM executions e JOIN prompts p USING(prompt_uid) "
                 "WHERE e.source='codex-usage' AND p.task_type=?", (process.NATIVE, args.task, args.task))}
             threads = [t for t in threads if t in known]
-        if args.parent:
+        if args.parent and args.thread:
             threads = [r[0] for r in native.execute(
                 "SELECT child_thread_id FROM thread_spawn_edges WHERE parent_thread_id=? ORDER BY child_thread_id",
                 (args.parent,)) if r[0] in threads]
@@ -319,6 +367,7 @@ def run(args):
                 parents[child].append(parent)
         usage = costs(Path(args.exports).expanduser().resolve(), set(threads)) if args.with_costs or args.pattern == "costly" else None
         return search(db, threads, query=args.pattern, tool=args.tool, condition=args.failure, limit=args.limit,
+                      path=args.path, mcp=args.mcp,
                       miner=discover if args.pm4py else None, usage=usage,
                       parents={k: v[0] for k,v in parents.items() if len(v)==1})
 
@@ -334,6 +383,8 @@ def register(sub):
     p.add_argument("--repo")
     p.add_argument("--task")
     p.add_argument("--tool")
+    p.add_argument("--mcp", nargs=2, metavar=("SERVER", "TOOL"))
+    p.add_argument("--path", help="Adjacent operations, e.g. search.error,inspect.ok,test.*")
     p.add_argument("--failure")
     p.add_argument("--cases", type=int, default=32)
     p.add_argument("--limit", type=int, default=20)

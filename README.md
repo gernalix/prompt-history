@@ -532,12 +532,18 @@ as process review. Only bounded private locators, recorded timing, closed labels
 and optional numeric evidence are returned. Do not publish the resulting JSON.
 
 ```bash
+python3 -B -m prompt_history.cli sequences --path 'search.error,inspect.ok,test.*'
+python3 -B -m prompt_history.cli sequences --path '*.ok,mcpToolCall.*' --mcp SERVER TOOL
 python3 -B -m prompt_history.cli sequences retry-failed --repo PROJECT --cases 32
 python3 -B -m prompt_history.cli sequences strategy-ok --tool search --failure missing
 python3 -B -m prompt_history.cli sequences repeat-read --tool mcpToolCall --pm4py
 python3 -B -m prompt_history.cli sequences change-test-publish --thread THREAD
 python3 -B -m prompt_history.cli sequences costly --with-costs --parent PARENT
 ```
+
+Use two to eight adjacent operations with `--path`. Wildcards match one
+activity or outcome. Assistant comments remain in the mined path. The MCP
+filter matches the recorded server and tool within the selected operations.
 
 By default sample recent native threads, up to 512 per request. Use repeated
 `--thread` arguments for an exact set. `--task` selects threads associated

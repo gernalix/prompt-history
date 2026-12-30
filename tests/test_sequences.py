@@ -71,7 +71,7 @@ class SequenceTests(unittest.TestCase):
             self.add(cmd)
             self.add(cmd)
         self.add("cat x")
-        self.add("cat x", offset=-500)
+        self.add("cat x", offset=-950)
         self.add("cat x", turn="new")
         self.add("cat x", turn="new", step=self.n)
         self.add("cat x", turn="cold", truncated=True)
@@ -92,7 +92,22 @@ class SequenceTests(unittest.TestCase):
         self.add(**dict(mcp, error="network"))
         hit, = self.find(tool="mcpToolCall")["matches"]
         self.assertEqual(hit["evidence"], "observed_only")
+        self.assertEqual(self.find(mcp=("example", "read"))["matches"], [hit])
+        self.assertEqual(self.find(mcp=("other", "read"))["matches"], [])
         self.assertEqual(self.find(tool="other")["matches"], [])
+
+    def test_adjacent_path_wildcards_unknowns_and_turns(self):
+        self.add("rg failed", ok=False)
+        self.add("cat a")
+        self.add("pytest")
+        self.add("cat b", turn="other")
+        hit, = self.find(path="*.error,inspect.ok,test.*")["matches"]
+        self.assertEqual(hit["pattern"], "path")
+        self.assertEqual(self.find(path="test.ok,inspect.ok")["matches"], [])
+        with self.assertRaises(ValueError):
+            self.find(path="a.*,"*9)
+        with self.assertRaises(ValueError):
+            self.find(query="strategy-ok", path="test.ok,inspect.ok")
 
     def test_first_same_retry_changed_strategy_and_overlap(self):
         self.add("rg trouble", ok=False)
