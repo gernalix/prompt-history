@@ -41,6 +41,9 @@ architecture:
   - prompt_history/cli.py
   - tools/process_review.py
   important_paths:
+  - docs/architecture.md
+  - docs/operations.md
+  - docs/data-model.md
   - docs/LOCAL_OBSERVATIONS.md
   - prompt_history/sequences.py
   - tests/test_sequences.py
@@ -245,7 +248,7 @@ references:
   megavault: ~/MegaVault/megavault.sqlite
   c2: Historical records only. Lifecycle writes and dispatchers are retired.
 freshness:
-  reviewed_commit: 7c113e016ff9ee8c80a98e0671cb5fede7361501
+  reviewed_commit: bf8318dd71a97dd4c144b69949cf31e4636068a1
   watch_paths:
   - .github/workflows
   - prompt_history
@@ -259,9 +262,9 @@ freshness:
   - NV.txt
 artifacts:
   agents: AGENTS.md
-  architecture: README.md
-  operations: README.md
-  data_model: schema/prompt_evidence.sql
+  architecture: docs/architecture.md
+  operations: docs/operations.md
+  data_model: docs/data-model.md
 validation_hooks:
 - id: isolated-offline-suite
   argv: *id001
